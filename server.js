@@ -88,7 +88,8 @@ function newShipment(d, x, actor) {
   const s = {
     id: uid('S'), plate: norm(x.plate), vtype: x.vtype, loaderId: x.loaderId, loader: loader ? loader.name : '?', seal: norm(x.seal),
     tare: +x.tare || VT[x.vtype].tare,
-    orders: x.orders.map(o => ({ no: norm(o.no), customer: String(o.customer || '').trim(), lines: o.lines.map(l => ({ pid: l.pid, qty: +l.qty })) })),
+    orders: x.orders.map(o => Object.assign(E.cleanOrderInfo(o), { no: norm(o.no), customer: String(o.customer || '').trim(), lines: o.lines.map(l => ({ pid: l.pid, qty: +l.qty })) })),
+    info: E.cleanInfo(x.info),
     gs1: units.some(u => u.sscc),
     units, status: 'ATANDI', plan: null, step: 0, photos: [], weigh: null, sealCheck: null, errors: 0, log: [], times: { created: Date.now() }
   };
@@ -170,13 +171,30 @@ const P = id => db.products.find(p => p.id === id) || { name: '?', kg: 0 };
 const log = (s, who, msg, type = 'info') => s.log.push({ t: Date.now(), who, msg, type });
 const ok = msg => ({ type: 'ok', msg }), err = msg => ({ type: 'err', msg }), warn = msg => ({ type: 'warn', msg });
 
+/* ---------- araç ataması ek bilgileri ---------- */
+const todayTR = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
+const hasAdr = orders => (orders || []).some(o => (o.lines || []).some(l => { const p = db.products.find(x => x.id === l.pid); return p && p.adr; }));
+// Diğer araçlarda (birinci veya ikinci mühür olarak) kullanılmış mühürler
+const usedSeals = except => new Set(db.shipments.filter(x => x !== except).flatMap(x => [x.seal, x.info && x.info.seal2]).filter(Boolean));
+function infoErrors(info, ctx, except) {
+  const e = E.validateInfo(info, Object.assign({ today: todayTR() }, ctx)).errors;
+  if (info.seal2 && usedSeals(except).has(info.seal2)) e.push('İkinci mühür numarası başka bir araçta kullanılmış.');
+  return e;
+}
+const PRIV = E.INFO_FIELDS.filter(f => f.priv).map(f => f.k);
+const pubInfo = i => { const o = Object.assign({}, i); PRIV.forEach(k => delete o[k]); return o; };
+
 /* ---------- görünüm (role göre filtre) ---------- */
 function view(u) {
   let sh = db.shipments;
   if (u.role === 'yuklemeci') sh = sh.filter(s => s.loaderId === u.id);
   else if (u.role === 'forklift') sh = sh.filter(s => s.status === 'YUKLENIYOR');
   // Mühür numarası sahada fiziksel mühürden okunmalı: ofis dışındakilere gösterilmez
-  if (u.role !== 'ofis') sh = sh.map(s => Object.assign({}, s, { seal: s.status === 'SEVK' ? s.seal : null }));
+  // Kişisel ve ticari bilgiler (TCKN, VKN, ofis notu) yalnızca ofiste kalır (KVKK)
+  if (u.role !== 'ofis') sh = sh.map(s => {
+    const info = pubInfo(s.info || {}); if (s.status !== 'SEVK') delete info.seal2;
+    return Object.assign({}, s, { seal: s.status === 'SEVK' ? s.seal : null, info });
+  });
   return { me: pubUser(u), products: db.products, users: db.users.map(pubUser), shipments: sh, version, demo: DEMO,
     gs1: u.role === 'ofis' ? { prefix: db.settings.gs1Prefix, ext: db.settings.gs1Ext, next: db.settings.ssccNext } : undefined };
 }
@@ -213,7 +231,9 @@ function validateNew(d) {
     }
   }
   if (db.shipments.some(s => s.plate === norm(d.plate) && s.status !== 'SEVK')) e.push('Bu plakanın tamamlanmamış bir görevi var.');
-  if (db.shipments.some(s => s.seal === norm(d.seal))) e.push('Bu mühür numarası daha önce kullanılmış.');
+  if (usedSeals().has(norm(d.seal))) e.push('Bu mühür numarası daha önce kullanılmış.');
+  if (d.info != null && (typeof d.info !== 'object' || Array.isArray(d.info))) e.push('Araç bilgileri geçersiz.');
+  else e.push(...infoErrors(E.cleanInfo(d.info), { plate: d.plate, seal: d.seal, adr: hasAdr(d.orders) }));
   return e;
 }
 
@@ -385,7 +405,12 @@ const ACTIONS = {
     const e = [];
     if (!plate) e.push('Plaka girin.'); if (!seal) e.push('Mühür numarası girin.'); if (!VT[vtype]) e.push('Araç tipi geçersiz.'); if (!ld) e.push('Geçerli bir yüklemeci seçin.');
     if (db.shipments.some(x => x !== s && x.plate === plate && x.status !== 'SEVK')) e.push('Bu plakanın tamamlanmamış başka bir görevi var.');
-    if (db.shipments.some(x => x !== s && x.seal === seal)) e.push('Bu mühür numarası başka bir araçta kullanılmış.');
+    if (usedSeals(s).has(seal)) e.push('Bu mühür numarası başka bir araçta kullanılmış.');
+    const info = b.info === undefined ? (s.info || {}) : E.cleanInfo(b.info);
+    // Plaka biçimi yalnızca plaka değiştiyse denetlenir (eski kayıtlar bozulmasın)
+    if (b.info !== undefined || plate !== s.plate) e.push(...infoErrors(info, { plate: plate !== s.plate ? plate : '', seal, adr: hasAdr(s.orders) }, s));
+    const oInfo = {};
+    if (b.orderInfo && typeof b.orderInfo === 'object') for (const o of s.orders) if (b.orderInfo[o.no]) oInfo[o.no] = E.cleanOrderInfo(b.orderInfo[o.no]);
     if (!e.length) { const p = E.makePlan(s.units, db.products, vtype); if (p.unplaced || p.overweight) e.push('Araç kapasitesi yetersiz: ' + p.warnings.join(' ')); }
     if (e.length) return err(e.join(' '));
     const ch = [];
@@ -394,8 +419,14 @@ const ACTIONS = {
     if (ld.id !== s.loaderId) ch.push(`yüklemeci ${s.loader} → ${ld.name}`);
     if (seal !== s.seal) ch.push('mühür numarası değişti');
     if (tare !== s.tare) ch.push(`dara ${fmt(s.tare)} → ${fmt(tare)} kg`);
+    const old = s.info || {}, lbl = Object.fromEntries(E.INFO_FIELDS.map(f => [f.k, f.l.replace(/ \(.*\)$/, '')]));
+    const ik = [...new Set([...Object.keys(old), ...Object.keys(info)])].filter(k => JSON.stringify(old[k]) !== JSON.stringify(info[k]));
+    if (ik.length) ch.push('bilgiler: ' + ik.map(k => lbl[k] || k).join(', '));
+    const ok2 = Object.keys(oInfo).filter(no => { const o = s.orders.find(x => x.no === no); return E.ORDER_FIELDS.some(f => (o[f.k] || '') !== (oInfo[no][f.k] || '')); });
+    if (ok2.length) ch.push('sipariş bilgileri: ' + ok2.join(', '));
     if (!ch.length) return warn('Değişiklik yok.');
-    Object.assign(s, { plate, vtype, loaderId: ld.id, loader: ld.name, seal, tare });
+    Object.assign(s, { plate, vtype, loaderId: ld.id, loader: ld.name, seal, tare, info });
+    for (const no of ok2) { const o = s.orders.find(x => x.no === no); E.ORDER_FIELDS.forEach(f => delete o[f.k]); Object.assign(o, oInfo[no]); }
     log(s, u.name, `Araç bilgileri düzenlendi: ${ch.join(', ')}.`, 'warn');
     return ok('Araç bilgileri güncellendi.');
   } },

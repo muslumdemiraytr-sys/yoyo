@@ -56,13 +56,41 @@ Ardından Ofis Paneli → *Personel ve Erişim* bölümünden gerçek yüklemeci
 
 ## Akış
 
-1. **Ofis** aracı, plakayı, yüklemeciyi, mühür numarasını ve siparişleri atar. Barkod etiketlerini yazdırır.
+1. **Ofis** aracı, plakayı, yüklemeciyi, mühür numarasını ve siparişleri atar; isterse sürücü, rampa randevusu, belge ve yük koşullarını da girer. Barkod etiketlerini yazdırır.
 2. **Yüklemeci** hazırlık alanındaki tüm barkodları okutur → **Yükler Burada** onayı → yükleme planı aktif olur.
 3. **Forklift operatörü** ekranında sıradaki yükü, sırasını, konumunu (sol/orta/sağ), katını ve yönünü görür; yükü okutarak onaylar.
 4. Belirlenen aşamalarda fotoğraf istenir (boş araç, yarı, son).
 5. Yüklemeci görevi kapatır → **kantar** ağırlığı ve fotoğrafı (±%3 üzeri sapmada açıklama zorunlu).
 6. **Mühür** numarası okutulur, fotoğrafı çekilir → araç **Sevke Hazır**.
 7. Ofis tüm adımları canlı izler; **Raporlar** sayfasında süreler, hatalar, doluluk ve personel performansı yer alır.
+
+## Araç ataması bilgileri
+
+*Yeni Araç Ataması* formunda plaka, araç tipi, yüklemeci, mühür ve daranın altında açılır kapanır bölümler vardır. Alanlar SAP EWM, Manhattan, Oracle WMS, Infor WMS ve Blue Yonder'daki taşıma birimi ve rampa randevusu alanlarından, e-İrsaliye, CMR ve ADR gerekliliklerinden derlendi. Hepsi isteğe bağlıdır; doldurulanlar doğrulanır.
+
+| Bölüm | Alanlar |
+|---|---|
+| Araç ve taşıyıcı | Dorse plakası, yabancı plaka ve ülkesi, taşıma şekli (FTL, LTL, konteyner, frigo, dağıtım), taşıyıcı firma ve VKN, konteyner no ve tipi, araç ADR belgesi ve geçerliliği, araç temizlik kontrolü |
+| Sürücü | Ad soyad, telefon, TCKN, SRC belge türü ve geçerliliği, ADR eğitim belgesi ve geçerliliği |
+| Rampa ve randevu | Rampa/kapı, randevu türü (canlı / dorse bırak), randevu başlangıç-bitiş, planlanan çıkış, öncelik |
+| Yükleme koşulları | Yükleme şekli (arka, yan, üst), sıcaklık aralığı, palet takası ve adedi, ikinci mühür |
+| Belgeler ve referanslar | e-İrsaliye no, sefer referansı, booking no, CMR no, Incoterms 2020, gümrük beyannamesi, transit belge (T1 / TIR karnesi) |
+| Varış ve rota | Varış yeri, güzergâh |
+| Notlar | Yükleme talimatı (sahada görünür), ofis notu |
+
+Her siparişe ayrıca **müşteri PO**, **irsaliye no**, **teslimat adresi** ve **istenen teslim tarihi** girilebilir.
+
+**Kontroller**
+- Hata durumunda atama yapılmaz: Türk plaka biçimi (yabancı plaka işaretli değilse), dorse ile çekici plakasının aynı olması, ISO 6346 konteyner kontrol hanesi, VKN ve TCKN kontrol haneleri, telefon, randevu sırası, sıcaklık aralığı (−30…+30 °C), frigo/reefer için sıcaklık, ikinci mühürün tekrarı, süresi dolmuş SRC veya ADR belgesi. Siparişte ADR'li ürün varsa sürücünün ADR belgesi ve geçerlilik tarihi zorunludur.
+- Yalnızca uyarı verilenler: konteyner numarası eksik, araç ADR belgesi işaretlenmemiş, ADR yükünde SRC 5 değil, uluslararası taşımada SRC 4, Incoterms seçilmemiş, yabancı plakada CMR numarası yok.
+- Form, siz yazarken hata ve uyarıları altta gösterir; sunucu kaydetmeden önce aynı kuralları yeniden denetler.
+
+**Kim neyi görür (KVKK)**
+- Sürücü TCKN, taşıyıcı VKN ve ofis notu yalnızca ofiste görünür (formda *gizli* etiketiyle işaretlidir). Yüklemeci ve forklift ekranlarına, teslim raporuna gönderilmez.
+- İkinci mühür numarası, birinci mühür gibi, araç sevk edilene kadar sahada gösterilmez.
+- Yüklemeci görev ekranında rampa, randevu, sürücü adı ve telefonu, sıcaklık, palet takası gibi saha bilgilerini ve yükleme talimatını görür.
+
+Bilgiler yükleme başlamadan *Detay → Araç bilgilerini düzenle* ile değiştirilebilir; değişen alanlar olay kaydına yazılır. Tüm alanlar Excel'e (Sevkiyatlar ve Siparişler sayfaları), gizli olanlar dışındakiler teslim raporuna aktarılır.
 
 ## Sahada sorun çıktığında (istisnalar)
 
@@ -87,7 +115,7 @@ Ofis Paneli'nde iki içe aktarma vardır. Her ikisinin yanında **Şablon** dü�
 - Dosyada tek bir hatalı satır varsa **hiçbir satır uygulanmaz**; hatalar satır numarasıyla listelenir.
 
 **Siparişler** (*Yeni Araç Ataması → Excel/CSV'den sipariş al*)
-- Sütunlar: `Sipariş No`, `Müşteri`, `Stok Kodu` veya `Ürün Adı`, `Adet`, isteğe bağlı `SSCC`. Aynı siparişin birden çok satırı tek siparişte birleşir.
+- Sütunlar: `Sipariş No`, `Müşteri`, `Stok Kodu` veya `Ürün Adı`, `Adet`, isteğe bağlı `SSCC`, `Müşteri PO`, `İrsaliye No`, `Teslimat Adresi`, `Teslim Tarihi` (gg.aa.yyyy veya Excel tarihi). Aynı siparişin birden çok satırı tek siparişte birleşir.
 - Siparişler forma aktarılır; plaka, yüklemeci ve mühürü girip **Aracı ata** ile kaydedersiniz.
 - Bilinmeyen ürün, hatalı adet ya da başka araca atanmış sipariş varsa aktarım yapılmaz.
 
@@ -101,7 +129,8 @@ Excel dosyaları için okuyucu ilk kullanımda internetten yüklenir; internet y
 
 | Sayfa | İçerik |
 |---|---|
-| Sevkiyatlar | Araç başına bir satır: plaka, yüklemeci, siparişler/müşteriler, durum, birim, yük, dara, kantar ve sapma, mühür uyumu, doluluk, aşama saatleri, süreler, hata ve sorun sayısı |
+| Sevkiyatlar | Araç başına bir satır: plaka, yüklemeci, siparişler/müşteriler, durum, birim, yük, dara, kantar ve sapma, mühür uyumu, doluluk, aşama saatleri, süreler, hata ve sorun sayısı, araç ataması bilgilerinin tümü |
+| Siparişler | Sipariş başına bir satır: müşteri, PO, irsaliye no, teslimat adresi, istenen teslim tarihi, içerik, birim |
 | Birimler | Her palet/koli: sipariş, müşteri, SSCC, ürün, plandaki konum (sıra, konum, kat), okutma ve yükleme saati, durum |
 | Sorunlar | Sahadan bildirilen sorunlar ve ofis kararları |
 | Fotoğraflar | Her fotoğrafın aşaması, zamanı, çekeni, SHA-256 parmak izi ve adresi |
