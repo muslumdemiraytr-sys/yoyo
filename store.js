@@ -57,6 +57,8 @@ function pgStore(url) {
   try { ({ Pool } = require('pg')); }
   catch (e) { throw new Error('PostgreSQL için "pg" paketi gerekli. Proje klasöründe "npm install" çalıştırın.'); }
   const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
+  // Bulut sağlayıcıların verdiği sslmode=require yerine sertifikayı da doğrulayan verify-full kullan
+  if (!local) url = url.replace(/sslmode=(require|prefer|verify-ca)/, 'sslmode=verify-full');
   const pool = new Pool({ connectionString: url, ssl: local || /sslmode=disable/.test(url) ? false : { rejectUnauthorized: false }, max: 5 });
   pool.on('error', e => console.error('PostgreSQL bağlantı hatası:', e.message));
   // Son kaydedilen hâlleri tutarak yalnızca değişen kayıtlar yazılır
