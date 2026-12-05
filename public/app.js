@@ -360,7 +360,7 @@ function homeMotion() {
       if (!alive()) return;
       k = (k + 1) % HERO_ROT.length;
       const old = rot.querySelector('.rot-w'), nw = document.createElement('span');
-      nw.className = 'rot-w enter'; nw.textContent = HERO_ROT[k];
+      nw.className = 'rot-w enter' + (k % 2 ? ' alt' : ''); nw.textContent = HERO_ROT[k];
       old.classList.add('leave'); rot.appendChild(nw);
       setTimeout(() => old.remove(), 500);
       setTimeout(tick, 2600);
@@ -476,7 +476,7 @@ function pmCount(el, t0) {
 }
 function pmBurst() {
   const b = document.createElement('div'); b.className = 'pm-burst'; b.setAttribute('aria-hidden', 'true'); b.dataset.noi18n = '';
-  b.innerHTML = '<b>✓</b>' + Array.from({ length: 18 }, (_, i) => `<i style="--a:${i * 20}deg;--r:${70 + (i % 3) * 28}px;--c:${['#85ced1', '#cfe86a', '#14103f'][i % 3]}"></i>`).join('');
+  b.innerHTML = '<b>✓</b>' + Array.from({ length: 18 }, (_, i) => `<i style="--a:${i * 20}deg;--r:${70 + (i % 3) * 28}px;--c:${['#85ced1', '#ff7a59', '#14103f'][i % 3]}"></i>`).join('');
   document.body.appendChild(b); setTimeout(() => b.remove(), 1500);
 }
 
@@ -773,7 +773,7 @@ function vOffice() {
     ${orderChecks(d.orders, d.info)}
     <div class="row" style="justify-content:space-between">
       <button class="btn" onclick="ui.draft.orders.push({no:'',customer:'',lines:[{pid:firstPid(),qty:1}]});render()">+ Sipariş ekle</button>
-      <div class="row"><button class="btn" onclick="previewDraft()">Yükleme planını önizle</button><button class="btn primary" onclick="createShipment()">Aracı ata</button></div>
+      <div class="row"><button class="btn" onclick="previewDraft()">Yükleme planını önizle</button><button class="btn cta" onclick="createShipment()">Aracı ata</button></div>
     </div>
     ${ui.draftErr ? `<div class="flash err" style="margin-top:14px">${ui.draftErr.map(esc).join('<br>')}</div>` : ''}
     ${ui.preview ? `<div class="sub" style="margin-top:14px">${planSummary(ui.preview.plan)}${planSVG({ vtype: ui.preview.vtype, units: [] }, ui.preview.plan)}</div>` : ''}
