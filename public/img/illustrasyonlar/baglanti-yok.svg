@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240" role="img" aria-labelledby="yil-baglanti-yok-t">
+  <title id="yil-baglanti-yok-t">Bağlantı yok, okutmalar cihazda bekliyor</title>
+  <style>
+    .yil-ln{fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    .yil-dt{stroke-width:2}
+    .yil-ds{stroke-dasharray:2 9}
+    .yil-blob{fill:#85ced1;fill-opacity:.32}
+    .yil-ac{fill:#85ced1}
+    .yil-co{fill:#ff7a59}
+    .yil-ak{fill:none;stroke:#14103f;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    .yil-dot{fill:currentColor}
+  </style>
+  <path class="yil-blob" d="M48 146c-8-52 36-92 100-96 64-4 126 16 130 68 4 48-36 78-110 80-70 2-112-6-120-52z"/>
+  <path class="yil-ln" d="M40 200h240"/>
+  <rect class="yil-ln" x="118" y="40" width="84" height="148" rx="12"/>
+  <path class="yil-ln yil-dt" d="M150 54h20"/>
+  <path class="yil-ln yil-dt" d="M134 86v14M139 86v14M144 86v14M134 116v14M139 116v14M144 116v14M134 146v14M139 146v14M144 146v14"/>
+  <path class="yil-ln yil-ds" d="M156 93h30M156 123h30M156 153h30"/>
+  <circle class="yil-co" cx="246" cy="78" r="28"/>
+  <circle class="yil-ln" cx="246" cy="78" r="28"/>
+  <path class="yil-ak" d="M232 80a20 20 0 0 1 28 0M238.5 88a10 10 0 0 1 15 0M246 95h.01M233 64l26 26"/>
+  <circle class="yil-ac" cx="76" cy="148" r="20"/>
+  <circle class="yil-ln" cx="76" cy="148" r="20"/>
+  <path class="yil-ak" d="M76 137v11l7 5"/>
+  <path class="yil-ln yil-dt" d="M66 72v12M60 78h12"/>
+  <circle class="yil-dot" cx="276" cy="140" r="3"/>
+  <circle class="yil-dot" cx="98" cy="58" r="2.5"/>
+</svg>

@@ -6,6 +6,7 @@
     .yil-ds{stroke-dasharray:2 9}
     .yil-blob{fill:#85ced1;fill-opacity:.32}
     .yil-ac{fill:#85ced1}
+    .yil-co{fill:#ff7a59}
     .yil-ak{fill:none;stroke:#14103f;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
     .yil-dot{fill:currentColor}
   </style>
@@ -21,7 +22,7 @@
   <circle class="yil-dot" cx="96" cy="170" r="3.5"/>
   <circle class="yil-dot" cx="230" cy="170" r="3.5"/>
   <path class="yil-ln yil-dt" d="M66 110c-6 0-8 4-8 8"/>
-  <rect class="yil-ac" x="52" y="118" width="12" height="18" rx="3"/>
+  <rect class="yil-co" x="52" y="118" width="12" height="18" rx="3"/>
   <rect class="yil-ln yil-dt" x="52" y="118" width="12" height="18" rx="3"/>
   <path class="yil-ln" d="M20 100h26M28 152h18M16 170h30"/>
   <circle class="yil-ac" cx="248" cy="62" r="24"/>

@@ -6,6 +6,7 @@
     .yil-ds{stroke-dasharray:2 9}
     .yil-blob{fill:#85ced1;fill-opacity:.32}
     .yil-ac{fill:#85ced1}
+    .yil-co{fill:#ff7a59}
     .yil-ak{fill:none;stroke:#14103f;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
     .yil-dot{fill:currentColor}
   </style>
@@ -20,7 +21,7 @@
     <path class="yil-ln yil-dt" d="M112 80v13h14V80"/>
     <path class="yil-ln yil-dt" d="m100 112 8-6 5 7 6-5"/>
   </g>
-  <path class="yil-ac" d="M68 72 86 104H50z"/>
+  <path class="yil-co" d="M68 72 86 104H50z"/>
   <path class="yil-ln" d="M68 72 86 104H50z"/>
   <path class="yil-ak" d="M68 84v8M68 98.5h.01"/>
   <path class="yil-ln" d="M214 50h56a14 14 0 0 1 14 14v18a14 14 0 0 1-14 14h-36l-14 14V96h-6a14 14 0 0 1-14-14V64a14 14 0 0 1 14-14z"/>
