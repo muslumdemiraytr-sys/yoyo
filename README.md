@@ -114,6 +114,17 @@ Raporda: logo, rapor no, araç ve zaman çizelgesi (süreler), siparişler, kant
 - Her fotoğrafın altında, yüklendiği anda sunucuda hesaplanan **SHA-256 parmak izi** yazar. Fotoğraf dosyasının parmak izi yeniden hesaplanıp (`shasum -a 256 dosya.jpg`) karşılaştırılarak sonradan değiştirilmediği kanıtlanır.
 - Alttaki **kayıt özeti**, sevkiyat kaydının tamamının SHA-256 özetidir; rapor alındıktan sonra kayıtta değişiklik olursa özet farklı çıkar.
 
+## Bağlantı kesilirse (çevrimdışı okutma)
+
+Depoda Wi-Fi koparsa yüklemecinin barkod doğrulaması ve forkliftin yerleştirme okutmaları kaybolmaz:
+
+- Okutma önce cihazdaki son bilgiyle kontrol edilir: araçta olmayan, çıkarılmış, sorunu açık ya da sıra dışı yük yine anında reddedilir (sesli uyarı).
+- Geçerli okutmalar cihazda sıraya alınır, ekranda ⏳ ile işaretlenir ve üstte "N okutma cihazda bekliyor" uyarısı görünür. Yükleme sırası ekranda ilerlemeye devam eder.
+- Bağlantı gelince bekleyen işlemler aynı sırayla otomatik gönderilir (ayrıca "Şimdi dene" düğmesi var). Sunucu her işlemi yeniden doğrular; reddedilen olursa ekranda listelenir.
+- **Bağlantı gerektirenler:** fotoğraf kanıtı, "Yükler Burada" onayı, görevi kapatma, kantar ve mühür. Plan bir fotoğraf adımına geldiğinde bağlantı beklenir.
+- Bağlantı yokken sayfayı yenilemeyin veya uygulamayı kapatmayın: sayfa internetsiz yeniden açılamaz. Bekleyen okutmalar cihazda saklanır ve aynı kullanıcı tekrar girdiğinde gönderilir.
+- Çevrimdışıyken yerelde reddedilen hatalı okutmalar sunucudaki hata sayısına eklenmez.
+
 ## Barkod okuma
 
 - **El terminali / Bluetooth barkod okuyucu:** klavye gibi çalışır, her cihazda kullanılabilir (önerilen).

@@ -291,8 +291,10 @@ const ACTIONS = {
       if (s.step >= s.plan.seq.length) log(s, u.name, 'Tüm yükler plana uygun yerleştirildi.', 'ok');
       return ok(`✓ ${un.code} yerleştirildi`);
     }
+    // Aynı yükün tekrar okutulması (ör. çevrimdışı kuyruktan yeniden gönderim) hata sayılmaz
+    if (un && un.loaded) return warn(`${un.code} zaten yüklendi.`);
     s.errors++;
-    const m = !un ? `HATA: ${code} bu araca ait değil!` : un.loaded ? `${un.code} zaten yüklendi.` : `SIRA DIŞI: önce ${cur.code} yüklenmeli.`;
+    const m = !un ? `HATA: ${code} bu araca ait değil!` : `SIRA DIŞI: önce ${cur.code} yüklenmeli.`;
     log(s, u.name, m + ` (okutulan: ${code})`, 'err'); return err(m);
   } },
   photo: { roles: ['forklift', 'yuklemeci'], async fn(s, u, b) {
