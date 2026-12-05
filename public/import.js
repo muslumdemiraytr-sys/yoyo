@@ -1,0 +1,204 @@
+/* =========================================================
+   YOYO – Excel / CSV içe aktarma (ofis)
+   - .xlsx / .xls: SheetJS (yalnızca gerektiğinde yüklenir)
+   - .csv / .txt : yerleşik okuyucu (; , sekme ayraçları; UTF-8 ve Windows-1254)
+   - Başlıklar esnek eşleşir: "Stok Kodu", "ÜRÜN KODU", "stok_kodu" aynı sütundur.
+   ========================================================= */
+'use strict';
+
+const XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+
+/* ---------- sütun tanımları ---------- */
+const PRODUCT_COLS = {
+  sku: ['stokkodu', 'urunkodu', 'malzemekodu', 'kod', 'sku', 'stokno', 'barkod'],
+  name: ['urunadi', 'urun', 'ad', 'adi', 'malzemeadi', 'malzeme', 'aciklama', 'tanim', 'stokadi'],
+  l: ['boy', 'boycm', 'uzunluk', 'uzunlukcm', 'l'],
+  w: ['en', 'encm', 'genislik', 'genislikcm', 'w'],
+  h: ['yukseklik', 'yukseklikcm', 'h'],
+  kg: ['agirlik', 'agirlikkg', 'kg', 'brut', 'brutkg', 'brutagirlik'],
+  stack: ['istif', 'istiflenebilir', 'istiflenir', 'ustusteistif'],
+  fragile: ['kirilgan', 'hassas'],
+  adr: ['adr', 'adrsinifi', 'tehlikelimadde']
+};
+const ORDER_COLS = {
+  no: ['siparisno', 'siparis', 'sipno', 'siparisnumarasi', 'belgeno', 'orderno'],
+  customer: ['musteri', 'musteriadi', 'cari', 'cariadi', 'cariunvan', 'alici', 'unvan'],
+  sku: PRODUCT_COLS.sku,
+  name: PRODUCT_COLS.name,
+  qty: ['adet', 'miktar', 'qty', 'paletadedi', 'palet', 'kap', 'kapadedi']
+};
+
+/* ---------- yardımcılar ---------- */
+const hkey = s => String(s ?? '').toLocaleLowerCase('tr-TR')
+  .replace(/ı/g, 'i').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c')
+  .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+function num(v) {
+  if (typeof v === 'number') return v;
+  let s = String(v ?? '').trim().replace(/\s/g, '');
+  if (!s) return NaN;
+  if (s.includes(',') && s.includes('.')) s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (s.includes(',')) s = s.replace(',', '.');
+  return +s;
+}
+const bool = (v, def) => { const k = hkey(v); if (!k) return def; return ['evet', 'e', 'var', 'x', '1', 'true', 'yes', 'y'].includes(k); };
+const cellStr = v => String(v ?? '').trim();
+
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Excel okuyucu yüklenemedi. İnternet bağlantısını kontrol edin veya dosyayı CSV olarak kaydedin.')); document.head.appendChild(s); });
+}
+function decodeText(buf) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, ''); }
+  catch (e) { return new TextDecoder('windows-1254').decode(buf); } // Türkçe Excel'in CSV kodlaması
+}
+function parseCSV(text) {
+  const first = text.split(/\r?\n/).find(l => l.trim()) || '';
+  const d = [';', '\t', ','].map(c => [c, first.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === d) { row.push(cur); cur = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += c;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+async function readTable(file) {
+  if (file.size > 10 * 1024 * 1024) throw new Error('Dosya 10 MB\'tan büyük.');
+  const buf = await file.arrayBuffer();
+  if (/\.(xlsx|xlsm|xls|ods)$/i.test(file.name)) {
+    if (!window.XLSX) await loadScript(XLSX_URL);
+    const wb = XLSX.read(buf, { type: 'array' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    return XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+  }
+  return parseCSV(decodeText(buf));
+}
+// İlk 10 satırda en çok tanınan başlığı içeren satırı başlık kabul eder
+function findHeader(rows, spec) {
+  let best = { idx: -1, map: {}, hits: 0 };
+  rows.slice(0, 10).forEach((r, idx) => {
+    const map = {}; let hits = 0;
+    r.forEach((c, ci) => { const k = hkey(c); for (const [f, al] of Object.entries(spec)) if (map[f] == null && al.includes(k)) { map[f] = ci; hits++; break; } });
+    if (hits > best.hits) best = { idx, map, hits };
+  });
+  return best;
+}
+function pickFile(cb) {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.xlsx,.xls,.xlsm,.ods,.csv,.txt';
+  i.onchange = () => i.files[0] && cb(i.files[0]); i.click();
+}
+function downloadCSV(name, rows) {
+  const text = '﻿' + rows.map(r => r.map(v => /[;"\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(';')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const errBox = list => `<div class="flash err" style="max-height:220px;overflow:auto">${list.map(esc).join('<br>')}</div>`;
+
+/* ---------- şablonlar ---------- */
+function templateProducts() {
+  downloadCSV('yoyo-urun-sablonu.csv', [
+    ['Stok Kodu', 'Ürün Adı', 'Boy (cm)', 'En (cm)', 'Yükseklik (cm)', 'Ağırlık (kg)', 'İstiflenebilir', 'Kırılgan', 'ADR Sınıfı'],
+    ['DTJ-001', 'Deterjan Paleti', 120, 80, 140, 650, 'Evet', 'Hayır', ''],
+    ['CAM-010', 'Cam Şişe Paleti', 120, 80, 120, '420,5', 'Hayır', 'Evet', ''],
+    ['BOY-3', 'Boya / Tiner Paleti', 120, 80, 110, 520, 'Hayır', 'Hayır', '3']
+  ]);
+}
+function templateOrders() {
+  const p = st.products.slice(0, 2);
+  downloadCSV('yoyo-siparis-sablonu.csv', [
+    ['Sipariş No', 'Müşteri', 'Stok Kodu', 'Ürün Adı', 'Adet'],
+    ['SIP-2001', 'Örnek Müşteri A.Ş.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 4],
+    ['SIP-2001', 'Örnek Müşteri A.Ş.', p[1] ? p[1].sku || '' : '', p[1] ? p[1].name : 'Ürün adı', 2],
+    ['SIP-2002', 'Diğer Müşteri Ltd.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 6]
+  ]);
+}
+
+/* ---------- ürün içe aktarma ---------- */
+function importProductsUI() {
+  pickFile(async file => {
+    let rows;
+    try { rows = await readTable(file); } catch (e) { return toast(e.message); }
+    const h = findHeader(rows, PRODUCT_COLS);
+    const missing = ['name', 'l', 'w', 'h', 'kg'].filter(f => h.map[f] == null);
+    if (h.idx < 0 || missing.length) return openModal(`<div class="card-h"><h2>Ürün dosyası okunamadı</h2><button class="btn" onclick="closeModal()">Kapat</button></div>
+      ${errBox([`Bulunamayan sütunlar: ${missing.map(f => ({ name: 'Ürün Adı', l: 'Boy', w: 'En', h: 'Yükseklik', kg: 'Ağırlık' }[f])).join(', ')}.`, 'İlk satırda sütun başlıkları olmalı. Şablonu indirip ona göre doldurabilirsiniz.'])}
+      <button class="btn" onclick="templateProducts()">Şablonu indir</button>`);
+    const g = (r, f) => h.map[f] == null ? '' : r[h.map[f]];
+    const data = rows.slice(h.idx + 1).map((r, i) => ({ r, row: h.idx + i + 2 })).filter(x => x.r.some(c => cellStr(c)))
+      .map(({ r, row }) => ({ row, sku: cellStr(g(r, 'sku')), name: cellStr(g(r, 'name')), l: num(g(r, 'l')), w: num(g(r, 'w')), h: num(g(r, 'h')), kg: num(g(r, 'kg')),
+        stack: bool(g(r, 'stack'), true), fragile: bool(g(r, 'fragile'), false), adr: cellStr(g(r, 'adr')) }));
+    if (!data.length) return toast('Dosyada ürün satırı yok.');
+    const known = new Set(st.products.map(p => p.sku).filter(Boolean)), names = new Set(st.products.map(p => p.name.toLocaleUpperCase('tr-TR')));
+    const upd = data.filter(d => d.sku ? known.has(d.sku.toUpperCase()) : names.has(d.name.toLocaleUpperCase('tr-TR'))).length;
+    ui.tmp.importProducts = data;
+    openModal(`<div class="card-h"><h2>Ürün içe aktarma</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
+      <p class="muted" style="margin-top:0"><b>${esc(file.name)}</b> · ${data.length} ürün · ${data.length - upd} yeni, ${upd} güncellenecek</p>
+      <div class="tbl" style="max-height:340px;overflow:auto"><table><thead><tr><th>Satır</th><th>Stok kodu</th><th>Ürün</th><th>Ölçü (cm)</th><th>Ağırlık</th><th>Özellik</th></tr></thead><tbody>
+      ${data.slice(0, 200).map(d => `<tr><td>${d.row}</td><td>${esc(d.sku) || '<span class="muted">—</span>'}</td><td>${esc(d.name)}</td><td>${[d.l, d.w, d.h].map(v => isNaN(v) ? '<b style="color:var(--err)">?</b>' : fmt(v)).join('×')}</td><td>${isNaN(d.kg) ? '<b style="color:var(--err)">?</b>' : fmt(d.kg) + ' kg'}</td><td>${tags(d) || '<span class="muted">—</span>'}</td></tr>`).join('')}
+      </tbody></table></div>${data.length > 200 ? `<p class="muted">… ve ${data.length - 200} satır daha</p>` : ''}
+      <div id="impErr"></div>
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" onclick="sendProducts(this)">${data.length} ürünü içe aktar</button></div>`);
+  });
+}
+async function sendProducts(btn) {
+  btn.disabled = true;
+  try {
+    const r = await api('POST', '/api/products/import', { rows: ui.tmp.importProducts });
+    if (r.errors) { $('#impErr').innerHTML = errBox((r.errorCount > r.errors.length ? [`${r.errorCount} hatalı satır var; ilk ${r.errors.length} tanesi:`] : []).concat(r.errors, ['Hiçbir ürün aktarılmadı. Dosyayı düzeltip tekrar deneyin.'])); btn.disabled = false; return; }
+    ui.tmp.importProducts = null; closeModal(); toast(`${r.created} ürün eklendi, ${r.updated} ürün güncellendi.`); await refresh();
+  } catch (e) { btn.disabled = false; }
+}
+
+/* ---------- sipariş içe aktarma (yeni araç formuna) ---------- */
+function importOrdersUI() {
+  pickFile(async file => {
+    let rows;
+    try { rows = await readTable(file); } catch (e) { return toast(e.message); }
+    const h = findHeader(rows, ORDER_COLS);
+    const missing = [];
+    if (h.map.no == null) missing.push('Sipariş No');
+    if (h.map.sku == null && h.map.name == null) missing.push('Stok Kodu veya Ürün Adı');
+    if (h.map.qty == null) missing.push('Adet');
+    if (h.idx < 0 || missing.length) return openModal(`<div class="card-h"><h2>Sipariş dosyası okunamadı</h2><button class="btn" onclick="closeModal()">Kapat</button></div>
+      ${errBox([`Bulunamayan sütunlar: ${missing.join(', ')}.`, 'İlk satırda sütun başlıkları olmalı. Şablonu indirip ona göre doldurabilirsiniz.'])}
+      <button class="btn" onclick="templateOrders()">Şablonu indir</button>`);
+    const g = (r, f) => h.map[f] == null ? '' : r[h.map[f]];
+    const bySku = new Map(st.products.filter(p => p.sku).map(p => [p.sku.toUpperCase(), p]));
+    const byName = new Map(st.products.map(p => [p.name.toLocaleUpperCase('tr-TR').replace(/\s+/g, ' '), p]));
+    const used = new Set(st.shipments.flatMap(s => s.orders.map(o => o.no)));
+    const errors = [], orders = new Map();
+    rows.slice(h.idx + 1).forEach((r, i) => {
+      if (!r.some(c => cellStr(c))) return;
+      const line = `Satır ${h.idx + i + 2}`, no = norm(cellStr(g(r, 'no'))), sku = cellStr(g(r, 'sku')).toUpperCase(), name = cellStr(g(r, 'name')), qty = num(g(r, 'qty'));
+      if (!no) return errors.push(`${line}: sipariş numarası boş.`);
+      const p = (sku && bySku.get(sku)) || (name && byName.get(name.toLocaleUpperCase('tr-TR').replace(/\s+/g, ' ')));
+      if (!p) return errors.push(`${line}: ürün bulunamadı (${sku || name || 'boş'}). Önce ürün kartını ekleyin.`);
+      if (!(Number.isInteger(qty) && qty >= 1 && qty <= 500)) return errors.push(`${line}: adet 1–500 arasında tam sayı olmalı.`);
+      if (!orders.has(no)) orders.set(no, { no, customer: cellStr(g(r, 'customer')), lines: [] });
+      const o = orders.get(no), ex = o.lines.find(l => l.pid === p.id);
+      if (ex) ex.qty += qty; else o.lines.push({ pid: p.id, qty });
+      if (!o.customer) o.customer = cellStr(g(r, 'customer'));
+    });
+    const list = [...orders.values()];
+    list.filter(o => used.has(o.no)).forEach(o => errors.push(`${o.no} başka bir araca zaten atanmış.`));
+    const units = list.reduce((a, o) => a + o.lines.reduce((b, l) => b + l.qty, 0), 0);
+    const kg = list.reduce((a, o) => a + o.lines.reduce((b, l) => b + l.qty * prod(l.pid).kg, 0), 0);
+    ui.tmp.importOrders = list;
+    openModal(`<div class="card-h"><h2>Sipariş içe aktarma</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
+      <p class="muted" style="margin-top:0"><b>${esc(file.name)}</b> · ${list.length} sipariş · ${units} birim · ${fmt(kg)} kg</p>
+      ${errors.length ? errBox(errors.slice(0, 50).concat(errors.length > 50 ? [`… ve ${errors.length - 50} hata daha`] : [])) : ''}
+      <div class="tbl" style="max-height:320px;overflow:auto"><table><thead><tr><th>Sipariş</th><th>Müşteri</th><th>Ürünler</th></tr></thead><tbody>
+      ${list.map(o => `<tr><td><b>${esc(o.no)}</b></td><td>${esc(o.customer) || '<span class="muted">—</span>'}</td><td>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join('<br>')}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="row" style="justify-content:flex-end;margin-top:12px">
+      ${errors.length ? '<span class="muted">Hataları düzeltip dosyayı yeniden yükleyin.</span>' : `<button class="btn primary" onclick="applyOrders()">${list.length} siparişi forma aktar</button>`}</div>`);
+  });
+}
+function applyOrders() {
+  const list = ui.tmp.importOrders; if (!list || !list.length) return;
+  ui.draft.orders = list; ui.tmp.importOrders = null; ui.preview = null; ui.draftErr = null;
+  closeModal(); render(); toast(`${list.length} sipariş forma aktarıldı. Plaka, yüklemeci ve mühürü girip aracı atayın.`);
+}

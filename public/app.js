@@ -253,7 +253,7 @@ function vOffice() {
   </div>
 
   <div class="card">
-    <div class="card-h"><h2>Yeni Araç Ataması</h2><button class="btn sm ghost" onclick="ui.draft=blankDraft();ui.preview=null;ui.draftErr=null;render()">Formu temizle</button></div>
+    <div class="card-h"><h2>Yeni Araç Ataması</h2><div class="row"><button class="btn sm" onclick="importOrdersUI()">Excel/CSV'den sipariş al</button><button class="btn sm ghost" onclick="templateOrders()">Şablon</button><button class="btn sm ghost" onclick="ui.draft=blankDraft();ui.preview=null;ui.draftErr=null;render()">Formu temizle</button></div></div>
     <div class="grid g4">
       <div><label>Plaka</label><input value="${esc(d.plate)}" oninput="ui.draft.plate=this.value" placeholder="34 ABC 123"></div>
       <div><label>Araç tipi</label><select onchange="ui.draft.vtype=this.value;render()">${Object.entries(VT).map(([k, v]) => `<option value="${k}" ${d.vtype === k ? 'selected' : ''}>${v.name} · maks ${fmt(v.max)} kg</option>`).join('')}</select></div>
@@ -280,14 +280,14 @@ function vOffice() {
   </div>
 
   <div class="card">
-    <div class="card-h"><h2>Ürün Kartları</h2><span class="muted">Planlama motoru bu bilgilere göre çalışır</span></div>
-    <div class="tbl"><table><thead><tr><th>Kod</th><th>Ürün</th><th>Ölçü (cm)</th><th>Ağırlık</th><th>Özellik</th></tr></thead><tbody>
-    ${st.products.map(p => `<tr><td>${p.id}</td><td>${esc(p.name)}</td><td>${p.l}×${p.w}×${p.h}</td><td>${fmt(p.kg)} kg</td><td>${tags(p) || '<span class="muted">—</span>'}</td></tr>`).join('')}
+    <div class="card-h"><h2>Ürün Kartları</h2><div class="row"><span class="muted">${st.products.length} ürün</span><button class="btn sm" onclick="importProductsUI()">Excel/CSV'den ürün al</button><button class="btn sm ghost" onclick="templateProducts()">Şablon</button></div></div>
+    <div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>Stok kodu</th><th>Ürün</th><th>Ölçü (cm)</th><th>Ağırlık</th><th>Özellik</th></tr></thead><tbody>
+    ${st.products.map(p => `<tr><td>${esc(p.sku) || `<span class="muted">${p.id}</span>`}</td><td>${esc(p.name)}</td><td>${p.l}×${p.w}×${p.h}</td><td>${fmt(p.kg)} kg</td><td>${tags(p) || '<span class="muted">—</span>'}</td></tr>`).join('')}
     </tbody></table></div>
     <h3 style="margin:16px 0 8px">Yeni ürün</h3>
     <form onsubmit="event.preventDefault();addProduct(this)">
     <div class="grid g4">
-      <div><label>Ad</label><input name="name" required></div>
+      <div><label>Stok kodu · Ad</label><div class="row" style="flex-wrap:nowrap"><input name="sku" placeholder="Kod" style="max-width:110px"><input name="name" placeholder="Ürün adı" required></div></div>
       <div><label>Boy × En × Yükseklik (cm)</label><div class="row" style="flex-wrap:nowrap"><input name="l" type="number" placeholder="120" required><input name="w" type="number" placeholder="80" required><input name="h" type="number" placeholder="100" required></div></div>
       <div><label>Ağırlık (kg)</label><input name="kg" type="number" step="0.1" required></div>
       <div><label>ADR sınıfı (yoksa boş)</label><input name="adr" placeholder="ör. 3"></div>
@@ -315,7 +315,7 @@ function vOffice() {
   </div>
 
   <div class="card"><div class="card-h"><h2>Veri</h2></div>
-    <p class="muted" style="margin-top:0">Kayıtlar sunucudaki <code>data</code> klasöründe tutulur. Fotoğraflar <code>data/photos</code> içindedir. Düzenli yedek için bu klasörü kopyalayın.</p>
+    <p class="muted" style="margin-top:0">Kayıtlar ve fotoğraf kanıtları sunucunun kalıcı deposunda (bulutta PostgreSQL, yerel kurulumda <code>data</code> klasörü) tutulur. İstediğiniz an tüm kayıtların bir kopyasını indirebilirsiniz.</p>
     <a class="btn" href="/api/export" download>Kayıtları dışa aktar (JSON)</a>
   </div>`;
 }
@@ -331,7 +331,7 @@ async function createShipment() {
 }
 async function addProduct(f) {
   const v = n => f[n].value;
-  try { const r = await api('POST', '/api/products', { name: v('name'), l: v('l'), w: v('w'), h: v('h'), kg: v('kg'), adr: v('adr'), stack: f.stack.checked, fragile: f.fragile.checked });
+  try { const r = await api('POST', '/api/products', { sku: v('sku'), name: v('name'), l: v('l'), w: v('w'), h: v('h'), kg: v('kg'), adr: v('adr'), stack: f.stack.checked, fragile: f.fragile.checked });
     if (r.errors) return toast(r.errors.join(' ')); toast('Ürün eklendi'); await refresh(); } catch (e) {}
 }
 async function addUser(f) {
