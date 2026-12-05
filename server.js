@@ -394,6 +394,29 @@ async function handler(req, res) {
   }
 }
 
+/* ---------- canlı kullanım: örnek verileri temizle ----------
+   YOYO_SEED_DEMO=0 iken her açılışta çalışır; yalnızca hiç dokunulmamış örnek kayıtları siler:
+   - örnek plakalı, ATANDI durumunda, tek barkodu bile okutulmamış araçlar
+   - PIN'i hâlâ varsayılan (1111/2222/3333) olan örnek personel (kayıtlarda adı geçiyorsa silinmez, pasifleşir) */
+async function purgeDemo() {
+  const plates = ['34 YYO 101', '06 YYO 202'];
+  const keep = db.shipments.filter(s => !(plates.includes(s.plate) && s.status === 'ATANDI' && !s.units.some(x => x.scanned)));
+  const removedShips = db.shipments.length - keep.length;
+  db.shipments = keep;
+  let removedUsers = 0, deactivated = 0;
+  for (const [id, pin] of [['U2', '1111'], ['U3', '2222'], ['U4', '3333']]) {
+    const u = db.users.find(x => x.id === id);
+    if (!u || !checkPin(pin, u.pin)) continue;
+    if (db.shipments.some(s => s.loaderId === id)) { if (u.active) { u.active = false; deactivated++; } }
+    else { db.users = db.users.filter(x => x !== u); removedUsers++; }
+    await store.deleteSessionsOf(id);
+  }
+  if (removedShips || removedUsers || deactivated) {
+    await store.save(db);
+    console.log(`Örnek veriler temizlendi: ${removedShips} araç, ${removedUsers} personel silindi, ${deactivated} personel pasifleştirildi.`);
+  }
+}
+
 /* ---------- başlat ---------- */
 const cert = path.join(DATA, 'cert.pem'), key = path.join(DATA, 'key.pem');
 const useTLS = fs.existsSync(cert) && fs.existsSync(key);
@@ -404,6 +427,7 @@ async function main() {
   if (!db) { db = seed(); await store.save(db); }
   // YOYO_ADMIN_PIN tanımlıysa ofis yöneticisi PIN'i her açılışta bu değere eşitlenir
   if (ENV_PIN) { const a = db.users.find(u => u.id === 'U1'); if (a && !checkPin(ENV_PIN, a.pin)) { a.pin = hashPin(ENV_PIN); a.active = true; await store.save(db); } }
+  if (!SEED_DEMO) await purgeDemo();
   for (const x of await store.loadSessions()) if (x.exp > Date.now()) sessions.set(x.hash, { uid: x.uid, exp: x.exp });
   console.log(`Depo: ${store.name} · Ofis Yöneticisi PIN kaynağı: ${ENV_PIN ? 'YOYO_ADMIN_PIN (' + ENV_PIN.length + ' hane)' : 'varsayılan'}`);
   server.listen(PORT, '0.0.0.0', () => {

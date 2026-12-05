@@ -1,6 +1,6 @@
 # YOYO – Yükleme ve Operasyon Yönetim Platformu
 
-**Canlı demo:** https://yoyo-fatn.onrender.com · `main` dalına yapılan her commit Render'da otomatik yayınlanır.
+**Canlı site:** https://yoyo-fatn.onrender.com · `main` dalına yapılan her commit Render'da otomatik yayınlanır.
 
 Ofis, yüklemeci ve forklift operatörünü aynı canlı sistemde buluşturan web uygulaması.
 Depodaki bir bilgisayarda çalışır; telefonlar, tabletler ve el terminalleri aynı Wi-Fi üzerinden tarayıcıyla bağlanır. Uygulama mağazası gerekmez.
@@ -32,7 +32,7 @@ Pencere açık kaldığı sürece sistem çalışır. Sunucu bilgisayarının uy
 
 ## İlk giriş ve güvenlik
 
-Kurulumla gelen örnek hesaplar:
+Yerel kurulumda (varsayılan) gelen örnek hesaplar:
 
 | Kişi | Rol | PIN |
 |---|---|---|
@@ -41,7 +41,12 @@ Kurulumla gelen örnek hesaplar:
 | Mehmet Kaya | Yüklemeci | 2222 |
 | Ali Forklift | Forklift operatörü | 3333 |
 
-**Canlı kullanıma geçmeden önce:** Ofis Paneli → *Personel ve Erişim* bölümünden gerçek personeli ekleyin, örnek hesapları pasifleştirin ve ofis PIN'ini değiştirin.
+**Canlı kullanım:** `YOYO_SEED_DEMO=0` ve `YOYO_DEMO=0` ile başlatın. Bu ayarla:
+- Yalnızca Ofis Yöneticisi hesabı oluşturulur (PIN: `YOYO_ADMIN_PIN`).
+- Daha önce oluşmuş örnek veriler her açılışta temizlenir: hiç işlem görmemiş örnek araçlar silinir; PIN'i hâlâ varsayılan olan örnek personel silinir (kayıtlarda adı geçiyorsa pasifleştirilir).
+- Demo düğmeleri gizlenir.
+
+Ardından Ofis Paneli → *Personel ve Erişim* bölümünden gerçek yüklemeci ve forklift operatörlerini ekleyin.
 Örnek araçlarla başlamak istemiyorsanız ilk çalıştırmadan önce `data` klasörünü silin; boş başlamak için ofisten örnek araçları silebilirsiniz.
 
 - PIN'ler şifrelenmiş (scrypt) saklanır. 8 hatalı denemeden sonra o cihaz 10 dakika bekletilir.
@@ -103,8 +108,8 @@ Render → **New → Blueprint** → bu GitHub reposunu seçin → `YOYO_ADMIN_P
 | `YOYO_ADMIN_PIN` | Ofis Yöneticisi PIN'i (yalnızca rakam). Mutlaka belirleyin. |
 | `DATABASE_URL` | PostgreSQL bağlantı adresi. Verilerin kalıcı olması için gerekli. |
 | `TRUST_PROXY=1` | Bulut vekil sunucusunun arkasında doğru IP ve HTTPS çerezi için |
-| `YOYO_SEED_DEMO=0` | Örnek personel ve araçları oluşturmaz |
-| `YOYO_DEMO=1` | Demo düğmelerini gösterir (deneme/tanıtım sitesi için) |
+| `YOYO_SEED_DEMO=0` | Örnek personel ve araçları oluşturmaz, var olan dokunulmamış örnekleri temizler (canlı sitede açık) |
+| `YOYO_DEMO` | `1` ise demo düğmeleri görünür; canlı sitede `0` |
 
 ### Kalıcı veritabanı bağlama (ücretsiz)
 
@@ -115,7 +120,7 @@ Render'ın ücretsiz planında disk kalıcı değildir; `DATABASE_URL` olmadan h
 3. Render → **yoyo** servisi → **Environment** → `DATABASE_URL` anahtarına yapıştırın → **Save, rebuild and deploy**.
 4. Loglarda `Depo: PostgreSQL` satırını görün. Tablolar ilk açılışta otomatik oluşturulur.
 
-> Neon'un ücretsiz planı 0,5 GB depolama sunar; bir fotoğraf ~150–250 KB olduğundan yaklaşık 2.000–3.000 fotoğraf sığar. Pilot sonrası ücretli plana veya fotoğraflar için nesne deposuna (S3/R2) geçilmelidir.
+> Neon'un ücretsiz planı proje başına sınırlı depolama sunar (şu an 0,5–1 GB); bir fotoğraf ~150–250 KB olduğundan yaklaşık 2.000–5.000 fotoğraf sığar. Pilot sonrası ücretli plana veya fotoğraflar için nesne deposuna (S3/R2) geçilmelidir.
 
 ## Sınırlar ve sonraki adımlar
 
