@@ -139,6 +139,27 @@ Sipariş bilgileri yükleme başlamadan *Detay → Araç bilgilerini düzenle* i
 
 Bilgiler yükleme başlamadan *Detay → Araç bilgilerini düzenle* ile değiştirilebilir; değişen alanlar olay kaydına yazılır. Tüm alanlar Excel'e (Sevkiyatlar ve Siparişler sayfaları), gizli olanlar dışındakiler teslim raporuna aktarılır.
 
+## Dil: Türkçe / English
+
+Site Türkçe ve İngilizce kullanılabilir. Üst çubuktaki **EN / TR** düğmesi (girişte "English / Türkçe") dili değiştirir; seçim tarayıcıda hatırlanır. İlk açılışta tarayıcı dili Türkçe ise Türkçe, değilse İngilizce gelir.
+
+- İngilizcede tarih ve sayılar İngiliz biçimiyle gösterilir (1,500.5 kg; 05/12/2026), yüzdeler "9%" olur.
+- Teslim raporu, etiketler, onay pencereleri ve sunucu hata mesajları da seçili dilde görünür.
+- **Excel'e aktar** İngilizcede sayfa adlarını, başlıkları ve sabit değerleri (Yes/No, durumlar) İngilizce yazar. İçe aktarmada İngilizce başlıklar (ör. *SKU, Product name, Length (cm), Weight (kg), Order no., Quantity*) dil seçiminden bağımsız tanınır; İngilizce indirilen Ürünler sayfası geri yüklenebilir.
+- Kullanıcı verisi (ürün, müşteri, kişi adları, notlar) **çevrilmez**; yalnızca uygulamanın kendi metinleri çevrilir.
+
+Nasıl çalışır: kaynak metinler Türkçedir; `public/i18n.js` İngilizce seçiliyken ekrana basılan metinleri `public/i18n-en.js` sözlüğüyle çevirir. Yeni metin eklediğinizde:
+
+```bash
+python3 tools/i18n_extract.py --missing   # sözlükte karşılığı olmayan metinler
+```
+
+Eksikleri `i18n/en_manual.json` dosyasına ekleyin (ya da uzman TR↔EN çevirmen ajanına çevirtin, `i18n/en_part*.json`) ve sözlüğü yeniden üretin:
+
+```bash
+python3 tools/i18n_build.py
+```
+
 ## Sahada sorun çıktığında (istisnalar)
 
 | Durum | Kim | Ne olur |
