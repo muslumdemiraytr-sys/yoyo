@@ -95,6 +95,21 @@ Desteklenen dosyalar: `.xlsx`, `.xls`, `.csv` (noktalı virgül, virgül veya se
 Başlık adları esnektir: "Stok Kodu", "ÜRÜN KODU", "Malzeme Kodu" aynı sütun sayılır; başlık satırının üstünde başlık/tarih satırı olabilir. Ondalık virgül (`450,5`) desteklenir.
 Excel dosyaları için okuyucu ilk kullanımda internetten yüklenir; internet yoksa dosyayı CSV olarak kaydedin.
 
+## Excel'e aktarma
+
+**Raporlar** sekmesinde (ve Ofis Paneli'nin altındaki Veri kartında) **Excel'e aktar** düğmesi tüm sevkiyatları tek bir `.xlsx` dosyasına yazar:
+
+| Sayfa | İçerik |
+|---|---|
+| Sevkiyatlar | Araç başına bir satır: plaka, yüklemeci, siparişler/müşteriler, durum, birim, yük, dara, kantar ve sapma, mühür uyumu, doluluk, aşama saatleri, süreler, hata ve sorun sayısı |
+| Birimler | Her palet/koli: sipariş, müşteri, SSCC, ürün, plandaki konum (sıra, konum, kat), okutma ve yükleme saati, durum |
+| Sorunlar | Sahadan bildirilen sorunlar ve ofis kararları |
+| Fotoğraflar | Her fotoğrafın aşaması, zamanı, çekeni, SHA-256 parmak izi ve adresi |
+| Olaylar | Tüm olay kaydı |
+| Ürünler | Ürün kartları |
+
+Tarihler Excel'de gerçek tarih hücresidir (filtrelenip sıralanabilir); her sayfada otomatik filtre açıktır. Excel yazıcısı ilk kullanımda internetten yüklenir. Tam yedek için **Yedek (JSON)** düğmesi kullanılır.
+
 ## GS1 / SSCC palet etiketleri
 
 Ofis Paneli → **GS1 · SSCC Palet Etiketleri** bölümüne GS1 firma önekinizi (GS1 Türkiye üyeliğiyle verilir, 7–10 hane) girin.
