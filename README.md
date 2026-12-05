@@ -105,6 +105,15 @@ Ofis Paneli → **GS1 · SSCC Palet Etiketleri** bölümüne GS1 firma önekiniz
 - Okutma: GS1-128 (`]C1`, `(00)`, ardından gelen başka AI'lar ve GS ayıracı dahil), çıplak 18 hane veya iç kod (`SIP-1001-001`) kabul edilir. Başka araca ait SSCC ve sıra dışı yük reddedilir; olay kaydında SSCC yazar.
 - Önek girilmezse sistem iç barkodlarla (Code 128) çalışır. Önek kaydedilmeden önce atanmış araçların etiketleri değişmez.
 
+## Teslim raporu (PDF)
+
+Ofis panelinde aracın **Detay** penceresindeki **Teslim raporu (PDF)** düğmesi raporu yeni sekmede açar; **PDF olarak kaydet / Yazdır** ile A4 PDF alınır. Sevk tamamlanmamış araçlarda rapor “TASLAK” filigranıyla çıkar.
+
+Raporda: logo, rapor no, araç ve zaman çizelgesi (süreler), siparişler, kantar sapması ve mühür kontrolü, yükleme planı çizimi, birim listesi (SSCC, plandaki konum, okutma/yükleme saati), istisnalar ve ofis kararları, fotoğraf kanıtları, olay kaydı ve imza alanları (teslim eden / teslim alan) bulunur.
+
+- Her fotoğrafın altında, yüklendiği anda sunucuda hesaplanan **SHA-256 parmak izi** yazar. Fotoğraf dosyasının parmak izi yeniden hesaplanıp (`shasum -a 256 dosya.jpg`) karşılaştırılarak sonradan değiştirilmediği kanıtlanır.
+- Alttaki **kayıt özeti**, sevkiyat kaydının tamamının SHA-256 özetidir; rapor alındıktan sonra kayıtta değişiklik olursa özet farklı çıkar.
+
 ## Barkod okuma
 
 - **El terminali / Bluetooth barkod okuyucu:** klavye gibi çalışır, her cihazda kullanılabilir (önerilen).
