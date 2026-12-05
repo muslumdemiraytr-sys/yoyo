@@ -90,7 +90,7 @@ async function showLogin() {
       <label for="lu">Personel</label>
       <select id="lu" name="u">${groups.map(([r, us]) => `<optgroup label="${ROLE[r]}">${us.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}</optgroup>`).join('')}</select>
       <label for="lp" style="margin-top:12px">PIN</label>
-      <input id="lp" name="p" class="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" required>
+      <input id="lp" name="p" class="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="32" required>
       <div id="lerr"></div>
       <button class="btn lg" style="margin-top:16px">Devam et</button>
     </form></div></div></section>
