@@ -94,7 +94,7 @@ function isoTime(v) {
 function selVal(k, v) {
   const h = hkey(v); if (!h) return '';
   if (k === 'currency' && ['tl', 'try', 'ytl'].includes(h)) return 'TRY';
-  const e = Object.entries(YE.SEL[k]).find(([c, n]) => hkey(c) === h || hkey(n) === h || hkey(n).startsWith(h));
+  const e = Object.entries(YE.SEL[k]).find(([c, n]) => hkey(c) === h || hkey(n) === h || hkey(n).startsWith(h) || (window.I18N && (hkey(I18N.en(n)) === h || hkey(I18N.en(n)).startsWith(h))));
   return e ? e[0] : null;
 }
 // Hücreyi alan türüne çevirir; okunamazsa null
@@ -116,12 +116,34 @@ function isoDate(v) {
   return s ? null : '';
 }
 
+
+/* ---------- dil (TR/EN) ---------- */
+// Arayüz İngilizceyken şablon/Excel başlıkları, sayfa adları ve sabit değerler İngilizce yazılır
+const XT = s => window.I18N ? I18N.t(s) : s;
+// Şablon satırları: başlık ve açıklama satırları ile Evet/Hayır, Satış gibi sabit değerler çevrilir; örnek kodlar/sayılar olduğu gibi kalır
+const XFIX = new Set(['Evet', 'Hayır', 'Satış', 'Ortam']);
+const xtRows = rows => rows.map((r, i) => r.map(v => typeof v === 'string' && (i === 0 || String(r[0]).startsWith('#') || XFIX.has(v)) ? XT(v) : v));
+const PT_HEAD = ['Stok Kodu', 'Ürün Adı', 'Boy (cm)', 'En (cm)', 'Yükseklik (cm)', 'Ağırlık (kg)', 'İstiflenebilir', 'Azami İstif Katı', 'Kırılgan', 'ADR Sınıfı', 'UN No', 'Barkod No', 'Kategori', 'Marka', 'Koli İçi Adet', 'Kattaki Koli', 'Palet Kat Sayısı', 'Saklama Sınıfı', 'Min Sıcaklık', 'Max Sıcaklık', 'Lot / parti takibi zorunlu', 'Son kullanma tarihi takibi', 'Raf Ömrü', 'GTİP', 'Menşe'];
+const OT_HEAD = ['Sipariş No', 'Müşteri', 'Stok Kodu', 'Ürün Adı', 'Adet', 'SSCC', 'Lot', 'SKT', 'Sipariş Türü', 'Müşteri PO', 'İrsaliye No', 'Teslim Noktası', 'Teslimat Adresi', 'İlçe', 'İl', 'Posta Kodu', 'Teslim Sırası', 'İstenen Sevk Tarihi', 'Teslim Tarihi', 'Pencere Başlangıç', 'Pencere Bitiş', 'Palet Tipi', 'Sipariş Notu'];
+
 /* ---------- yardımcılar ---------- */
 const hkey = s => String(s ?? '').toLocaleLowerCase('tr-TR')
   .replace(/ı/g, 'i').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c')
   .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
 // Excel'e aktarılan ürün sayfasının başlıkları da geri okunabilsin: her alanın etiketi takma ad olur
 YE.PRODUCT_FIELDS.forEach(f => { const a = PRODUCT_COLS[f.k] = PRODUCT_COLS[f.k] || []; for (const k of [hkey(f.l), hkey(f.l.replace(/ \(.*\)$/, '')).replace(/\*$/, '')]) if (k && !a.includes(k)) a.push(k); });
+// İngilizce başlıklar da okunur (dil seçiminden bağımsız): alan etiketlerinin ve şablon başlıklarının İngilizcesi takma ad olur
+(function addEnAliases() {
+  if (!window.I18N) return;
+  const add = (cols, k, label) => { const a = cols[k] = cols[k] || []; for (const t of [I18N.en(label), I18N.en(label).replace(/ \(.*\)$/, '')]) { const h = hkey(t).replace(/\*$/, ''); if (h && !a.includes(h)) a.push(h); } };
+  YE.PRODUCT_FIELDS.forEach(f => add(PRODUCT_COLS, f.k, f.l));
+  [...YE.ORDER_FIELDS, ...YE.LINE_FIELDS].forEach(f => { if (ORDER_COLS[f.k]) add(ORDER_COLS, f.k, f.l); });
+  for (const [cols, head] of [[PRODUCT_COLS, PT_HEAD], [ORDER_COLS, OT_HEAD]]) head.forEach(h => {
+    const k = Object.keys(cols).find(c => cols[c].includes(hkey(h))); if (k) add(cols, k, h);
+  });
+  const base = { sku: ['sku', 'itemcode', 'productcode', 'articleno'], name: ['productname', 'description', 'itemname', 'product'], l: ['length', 'lengthcm'], w: ['width', 'widthcm'], h: ['height', 'heightcm'], kg: ['weight', 'weightkg', 'grossweight', 'grossweightkg'], qty: ['quantity', 'qty', 'units'], no: ['orderno', 'ordernumber', 'order'], customer: ['customer', 'customername'] };
+  for (const cols of [PRODUCT_COLS, ORDER_COLS]) for (const [k, al] of Object.entries(base)) if (cols[k]) al.forEach(a => { if (!cols[k].includes(a)) cols[k].push(a); });
+})();
 function num(v) {
   if (typeof v === 'number') return v;
   let s = String(v ?? '').trim().replace(/\s/g, '');
@@ -189,24 +211,24 @@ const errBox = list => `<div class="flash err" style="max-height:220px;overflow:
 
 /* ---------- şablonlar ---------- */
 function templateProducts() {
-  downloadCSV('yoyo-urun-sablonu.csv', [
-    ['Stok Kodu', 'Ürün Adı', 'Boy (cm)', 'En (cm)', 'Yükseklik (cm)', 'Ağırlık (kg)', 'İstiflenebilir', 'Azami İstif Katı', 'Kırılgan', 'ADR Sınıfı', 'UN No', 'Barkod No', 'Kategori', 'Marka', 'Koli İçi Adet', 'Kattaki Koli', 'Palet Kat Sayısı', 'Saklama Sınıfı', 'Min Sıcaklık', 'Max Sıcaklık', 'Lot / parti takibi zorunlu', 'Son kullanma tarihi takibi', 'Raf Ömrü', 'GTİP', 'Menşe'],
+  downloadCSV(XT('yoyo-urun-sablonu.csv'), xtRows([
+    PT_HEAD,
     ['DTJ-001', 'Deterjan Paleti', 120, 80, 140, 650, 'Evet', 2, 'Hayır', '', '', '8691234567890', 'Temizlik', 'Örnek', 12, 8, 5, 'Ortam', '', '', 'Evet', 'Hayır', '', '340220900000', 'TR'],
     ['CAM-010', 'Cam Şişe Paleti', 120, 80, 120, '420,5', 'Hayır', '', 'Evet', '', '', '', 'Ambalaj', '', '', '', '', '', '', '', '', '', '', '', ''],
     ['BOY-3', 'Boya / Tiner Paleti', 120, 80, 110, 520, 'Hayır', '', 'Hayır', '3', '1263', '', 'Boya', '', '', '', '', '', '', '', 'Evet', 'Evet', 730, '320890910000', 'TR'],
     ['# Zorunlu: Ürün Adı, ölçüler, Ağırlık. Diğer sütunlar isteğe bağlıdır; Excel\'e aktar ile indirilen Ürünler sayfası da doğrudan geri yüklenebilir.']
-  ]);
+  ]));
 }
 function templateOrders() {
   const p = st.products.slice(0, 2);
-  downloadCSV('yoyo-siparis-sablonu.csv', [
-    ['Sipariş No', 'Müşteri', 'Stok Kodu', 'Ürün Adı', 'Adet', 'SSCC', 'Lot', 'SKT', 'Sipariş Türü', 'Müşteri PO', 'İrsaliye No', 'Teslim Noktası', 'Teslimat Adresi', 'İlçe', 'İl', 'Posta Kodu', 'Teslim Sırası', 'İstenen Sevk Tarihi', 'Teslim Tarihi', 'Pencere Başlangıç', 'Pencere Bitiş', 'Palet Tipi', 'Sipariş Notu'],
+  downloadCSV(XT('yoyo-siparis-sablonu.csv'), xtRows([
+    OT_HEAD,
     ['SIP-2001', 'Örnek Müşteri A.Ş.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 4, '', 'L2611-04', '30.06.2027', 'Satış', 'PO-7781', '', 'Örnek Market Bornova Şube', 'Atatürk Cad. No:1', 'Bornova', 'İzmir', '35040', 2, '14.12.2026', '15.12.2026', '08:00', '12:00', 'EUR', 'Rampa 3\'e yanaşılacak'],
     ['SIP-2001', 'Örnek Müşteri A.Ş.', p[1] ? p[1].sku || '' : '', p[1] ? p[1].name : 'Ürün adı', 2, '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
     ['SIP-2002', 'Diğer Müşteri Ltd.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 6, '', '', '', 'Satış', '', '', 'Diğer Müşteri Depo', '', 'Kemalpaşa', 'İzmir', '35730', 1, '', '16.12.2026', '', '', '', ''],
     ['# Lot ve SKT satıra aittir. Diğer sipariş sütunları isteğe bağlıdır; siparişin ilk satırına yazmanız yeterli. Teslim sırası çok duraklı araçta yükleme sırasını belirler (son durak en içe).'],
     ['# SSCC sütunu isteğe bağlıdır: depo sisteminiz palet etiketi bastıysa her paleti ayrı satıra yazın (Adet 1) ve 18 haneli SSCC numarasını girin.']
-  ]);
+  ]));
 }
 
 /* ---------- ürün içe aktarma ---------- */
@@ -331,10 +353,11 @@ function applyOrders() {
    Tarihler gerçek Excel tarih hücresidir (yerel saat), sayılar sayı olarak yazılır. */
 const XD = t => t ? { d: t } : '';                  // tarih işaretçisi
 const xPct = v => v == null ? '' : Math.round(v * 1000) / 10; // 0,123 → 12,3
-const xYesNo = v => v ? 'Evet' : 'Hayır';
+const xYesNo = v => XT(v ? 'Evet' : 'Hayır');
 // Alan değerini Excel hücresine çevirir (tarih gerçek tarih hücresi olur)
-const xVal = (f, v) => v == null ? '' : f.t === 'bool' ? xYesNo(v) : f.t === 'sel' ? YE.SEL[f.k][v] || v : f.t === 'dt' ? XD(new Date(v).getTime()) : f.t === 'date' ? XD(new Date(v + 'T00:00').getTime()) : v;
+const xVal = (f, v) => v == null ? '' : f.t === 'bool' ? xYesNo(v) : f.t === 'sel' ? XT(YE.SEL[f.k][v] || v) : f.t === 'dt' ? XD(new Date(v).getTime()) : f.t === 'date' ? XD(new Date(v + 'T00:00').getTime()) : v;
 function xSheet(rows, widths) {
+  rows[0] = rows[0].map(XT);
   const ws = XLSX.utils.aoa_to_sheet(rows.map(r => r.map(v => v && typeof v === 'object' && 'd' in v ? '' : v)));
   // Tarih hücreleri: yerel saate göre Excel seri numarası + biçim
   rows.forEach((r, i) => r.forEach((v, j) => {
@@ -367,12 +390,12 @@ async function exportExcel() {
     s.log.forEach(l => logRows.push([s.id, s.plate, XD(l.t), l.who, { ok: 'Bilgi', warn: 'Uyarı', err: 'Hata' }[l.type] || l.type || '', l.msg]));
     s.units.forEach(u => { const p = P(u.pid), q = pos.get(u.code);
       unitRows.push([s.id, s.plate, u.order, cust(u.order), u.code, u.sscc || '', p.sku || '', p.name || '', p.kg ?? '', q ? q.row : '', q ? q.side : '', q ? q.layer : '',
-        XD(u.scanned), XD(u.loaded), u.removed ? 'Çıkarıldı' : u.issue ? 'Sorun: ' + (ISSUE[u.issue.type] || '') : u.loaded ? 'Yüklendi' : u.scanned ? 'Doğrulandı' : 'Bekliyor', u.removed ? u.removed.reason : '']); });
+        XD(u.scanned), XD(u.loaded), u.removed ? XT('Çıkarıldı') : u.issue ? XT('Sorun:') + ' ' + XT(ISSUE[u.issue.type] || '') : u.loaded ? XT('Yüklendi') : u.scanned ? XT('Doğrulandı') : XT('Bekliyor'), u.removed ? u.removed.reason : '']); });
     const kg = L.reduce((a, u) => a + (P(u.pid).kg || 0), 0);
-    ship.push([s.id, s.plate, VT[s.vtype] ? VT[s.vtype].name : s.vtype, s.loader, s.orders.map(o => o.no).join(', '), [...new Set(s.orders.map(o => o.customer))].join(', '),
-      STATUS[s.status] || s.status, L.length, s.units.length - L.length, kg, s.tare, s.tare + kg,
+    ship.push([s.id, s.plate, VT[s.vtype] ? XT(VT[s.vtype].name) : s.vtype, s.loader, s.orders.map(o => o.no).join(', '), [...new Set(s.orders.map(o => o.customer))].join(', '),
+      XT(STATUS[s.status]) || s.status, L.length, s.units.length - L.length, kg, s.tare, s.tare + kg,
       s.weigh ? s.weigh.kg : '', s.weigh ? Math.round(s.weigh.diff * 1000) / 10 : '', s.weigh ? s.weigh.note || '' : '',
-      s.seal || '', s.sealCheck ? s.sealCheck.no : '', s.sealCheck ? (s.sealCheck.no === s.seal ? 'Uygun' : 'FARKLI') : '',
+      s.seal || '', s.sealCheck ? s.sealCheck.no : '', s.sealCheck ? (s.sealCheck.no === s.seal ? XT('Uygun') : XT('FARKLI')) : '',
       s.plan ? xPct(s.plan.stats.floor) : '', s.plan ? xPct(s.plan.stats.volume) : '',
       XD(T.created), XD(T.prepDone), XD(T.loadStart), XD(T.loadDone), XD(T.weighed), XD(T.sealed),
       mins(T.loadStart, T.loadDone) ?? '', mins(T.created, T.sealed) ?? '', s.errors || 0, openIssues(s).length, photos.length,
@@ -384,15 +407,15 @@ async function exportExcel() {
       o.lines.forEach(l => lineRows.push([s.id, s.plate, o.no, P(l.pid).sku || '', P(l.pid).name || '?', l.qty, ...YE.LINE_FIELDS.map(f => xVal(f, l[f.k]))])); });
   }
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, xSheet(ship), 'Sevkiyatlar');
-  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Sipariş', 'Müşteri', ...YE.ORDER_FIELDS.map(f => f.l), 'İçerik', 'Birim', 'Çıkarılan'], ...orderRows]), 'Siparişler');
-  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Sipariş', 'Stok kodu', 'Ürün', 'Adet', ...YE.LINE_FIELDS.map(f => f.l)], ...lineRows]), 'Sipariş satırları');
-  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Sipariş', 'Müşteri', 'Birim kodu', 'SSCC', 'Stok kodu', 'Ürün', 'Ağırlık (kg)', 'Sıra', 'Konum', 'Kat', 'Okutma', 'Yükleme', 'Durum', 'Çıkarılma nedeni'], ...unitRows]), 'Birimler');
-  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Birim', 'Sorun', 'Not', 'Bildiren', 'Bildirim zamanı', 'Karar', 'Karar veren', 'Karar zamanı', 'Karar notu'], ...issueRows]), 'Sorunlar');
-  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Fotoğraf', 'Zaman', 'Çeken', 'SHA-256', 'Adres'], ...photoRows], [16, 12, 34, 19, 18, 66, 60]), 'Fotoğraflar');
-  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Zaman', 'Kişi', 'Tür', 'Olay'], ...logRows], [16, 12, 19, 18, 8, 90]), 'Olaylar');
-  XLSX.utils.book_append_sheet(wb, xSheet([YE.PRODUCT_FIELDS.map(f => f.l), ...st.products.map(p => YE.PRODUCT_FIELDS.map(f => f.t === 'bool' ? xYesNo(p[f.k]) : xVal(f, p[f.k])))]), 'Ürünler');
+  XLSX.utils.book_append_sheet(wb, xSheet(ship), XT('Sevkiyatlar'));
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Sipariş', 'Müşteri', ...YE.ORDER_FIELDS.map(f => f.l), 'İçerik', 'Birim', 'Çıkarılan'], ...orderRows]), XT('Siparişler'));
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Sipariş', 'Stok kodu', 'Ürün', 'Adet', ...YE.LINE_FIELDS.map(f => f.l)], ...lineRows]), XT('Sipariş satırları'));
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Sipariş', 'Müşteri', 'Birim kodu', 'SSCC', 'Stok kodu', 'Ürün', 'Ağırlık (kg)', 'Sıra', 'Konum', 'Kat', 'Okutma', 'Yükleme', 'Durum', 'Çıkarılma nedeni'], ...unitRows]), XT('Birimler'));
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Birim', 'Sorun', 'Not', 'Bildiren', 'Bildirim zamanı', 'Karar', 'Karar veren', 'Karar zamanı', 'Karar notu'], ...issueRows]), XT('Sorunlar'));
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Fotoğraf', 'Zaman', 'Çeken', 'SHA-256', 'Adres'], ...photoRows], [16, 12, 34, 19, 18, 66, 60]), XT('Fotoğraflar'));
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Zaman', 'Kişi', 'Tür', 'Olay'], ...logRows], [16, 12, 19, 18, 8, 90]), XT('Olaylar'));
+  XLSX.utils.book_append_sheet(wb, xSheet([YE.PRODUCT_FIELDS.map(f => f.l), ...st.products.map(p => YE.PRODUCT_FIELDS.map(f => f.t === 'bool' ? xYesNo(p[f.k]) : xVal(f, p[f.k])))]), XT('Ürünler'));
   const d = new Date(), pad = n => String(n).padStart(2, '0');
-  XLSX.writeFile(wb, `yoyo-sevkiyatlar-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.xlsx`, { compression: true });
+  XLSX.writeFile(wb, `${XT('yoyo-sevkiyatlar')}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.xlsx`, { compression: true });
   toast(`Excel hazır: ${all.length} sevkiyat, ${unitRows.length} birim.`);
 }

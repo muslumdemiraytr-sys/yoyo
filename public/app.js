@@ -10,7 +10,8 @@ const TABS = { ofis: [['ofis', 'Ofis Paneli'], ['rapor', 'Raporlar']], yuklemeci
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const J = v => esc(JSON.stringify(v)); // onclick içinde güvenli değer
-const fdt = t => t ? new Date(t).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'medium' }) : '—';
+const LOC = (window.I18N && I18N.loc) || 'tr-TR';
+const fdt = t => t ? new Date(t).toLocaleString(LOC, { dateStyle: 'short', timeStyle: 'medium' }) : '—';
 const mins = (a, b) => a && b ? Math.round((b - a) / 60000) : null;
 
 let st = null;        // sunucudan gelen görünüm
@@ -182,7 +183,7 @@ async function showLogin() {
       <p>Ofis, yüklemeci ve forklift operatörü aynı canlı ekranda. Barkod doğrulama, akıllı yükleme planı, fotoğraf, kantar ve mühür kaydı tek akışta.</p>
     </div>
     <div class="login-card">
-    <h2 style="margin-bottom:16px">Giriş yap</h2>
+    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:16px"><h2 style="margin:0">Giriş yap</h2><button type="button" class="btn sm ghost" data-noi18n onclick="I18N.toggle()" title="Language / Dil">${window.I18N ? I18N.other : 'English'}</button></div>
     <form onsubmit="event.preventDefault();login(this)">
       <label for="lu">Personel</label>
       <select id="lu" name="u">${groups.map(([r, us]) => `<optgroup label="${ROLE[r]}">${us.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}</optgroup>`).join('')}</select>
@@ -244,7 +245,7 @@ function pageHead() {
   const sh = st.shipments, activeN = sh.filter(s => s.status !== 'SEVK').length, loading = sh.filter(s => s.status === 'YUKLENIYOR').length;
   const first = st.me.name.split(' ')[0];
   const H = {
-    ofis: activeN ? ['Ofis paneli', `Sahada <span class="hl">${activeN} araç</span> var`, 'Araç atayın, yükleme planını önizleyin, her adımı canlı izleyin.']
+    ofis: activeN ? ['Ofis paneli', `Sahada <span class="hl">${activeN} araç</span>${window.I18N && I18N.lang === 'en' ? '' : ' var'}`, 'Araç atayın, yükleme planını önizleyin, her adımı canlı izleyin.']
       : sh.length ? ['Ofis paneli', `Tüm araçlar <span class="hl">sevke hazır</span>`, 'Sahada bekleyen araç yok. Aşağıdan yeni araç ataması yapabilirsiniz.']
       : ['Ofis paneli', `Henüz <span class="hl">araç ataması</span> yok`, 'Aşağıdaki formdan ilk aracı atayın; yükleme planı ve saha adımları burada canlı görünür.'],
     rapor: ['Raporlar', `Operasyonu <span class="hl">ölçün</span>`, 'Süreler, engellenen hatalar, doluluk ve personel performansı.'],
@@ -326,7 +327,7 @@ function demoPhoto(text) {
   const c = document.createElement('canvas'); c.width = 480; c.height = 360; const x = c.getContext('2d');
   const g = x.createLinearGradient(0, 0, 480, 360); g.addColorStop(0, '#3b3fd8'); g.addColorStop(1, '#ff7a45'); x.fillStyle = g; x.fillRect(0, 0, 480, 360);
   x.fillStyle = '#fff'; x.font = 'bold 26px sans-serif'; x.fillText('DEMO FOTOĞRAF', 24, 60); x.font = '20px sans-serif';
-  String(text).split('\n').forEach((l, i) => x.fillText(l, 24, 110 + i * 32)); x.fillText(new Date().toLocaleString('tr-TR'), 24, 320);
+  String(text).split('\n').forEach((l, i) => x.fillText(l, 24, 110 + i * 32)); x.fillText(new Date().toLocaleString(LOC), 24, 320);
   return c.toDataURL('image/jpeg', .7);
 }
 async function camScan(cb) {
@@ -407,10 +408,10 @@ function orderChecks(orders, info) {
 function fval(f, v) {
   if (f.t === 'bool') return v ? 'Evet' : 'Hayır';
   if (f.t === 'sel') return SEL[f.k][v] || v;
-  if (f.t === 'dt') return new Date(v).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+  if (f.t === 'dt') return new Date(v).toLocaleString(LOC, { dateStyle: 'short', timeStyle: 'short' });
   if (f.t === 'date') return v.split('-').reverse().join('.');
   if (f.t === 'num' && /^temp/.test(f.k)) return v + ' °C';
-  if (f.t === 'num' && /Amount|Value/.test(f.k)) return Number(v).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (f.t === 'num' && /Amount|Value/.test(f.k)) return Number(v).toLocaleString(LOC, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (f.k === 'maxPalletHeight') return v + ' cm';
   if (f.k === 'shelfLifeMin') return v + ' gün';
   return String(v);
@@ -731,7 +732,7 @@ async function deliveryReport(id) {
   const s = byId(id); if (!s) return;
   // Yeni sekme engellenirse rapor gizli bir çerçevede doğrudan yazdırılır
   let w = window.open('', '_blank'), frame = null;
-  if (w) w.document.write('<p style="font:16px system-ui;padding:24px">Rapor hazırlanıyor…</p>');
+  if (w) w.document.write(`<p style="font:16px system-ui;padding:24px">${window.I18N ? I18N.t('Rapor hazırlanıyor…') : 'Rapor hazırlanıyor…'}</p>`);
   else { frame = document.createElement('iframe'); frame.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0'; document.body.appendChild(frame); w = frame.contentWindow; }
   const O = location.origin, abs = u => u ? (/^https?:/.test(u) ? u : O + u) : '';
   const p = s.plan || makePlan(s.units, st.products, s.vtype);
@@ -819,6 +820,7 @@ ${rm.filter(u => !issues.some(i => i.code === u.code)).map(u => `<tr><td>${esc(u
 <footer>Kayıt özeti (SHA-256, sevkiyat verisinin tamamı): <span class="mono">${digest}</span><br>Bu rapor YOYO tarafından ${esc(O)} üzerinde oluşturulmuştur. Rapor no ve kayıt özeti, sistemdeki kayıtla karşılaştırma için kullanılabilir.</footer>
 </body></html>`;
   w.document.open(); w.document.write(html); w.document.close();
+  if (window.I18N && I18N.lang === 'en') { w.document.documentElement.lang = 'en'; w.document.title = I18N.t(w.document.title); I18N.tree(w.document.body); }
   if (frame) {
     const imgs = [...w.document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }));
     await Promise.race([Promise.all(imgs), new Promise(r => setTimeout(r, 8000))]);

@@ -13,8 +13,8 @@
   ];
   const TOL = 0.03; // kantar toleransı ±%3
   const norm = s => String(s == null ? '' : s).trim().toUpperCase();
-  const fmt = n => Number(n || 0).toLocaleString('tr-TR', { maximumFractionDigits: 1 });
-  const pct = n => '%' + fmt(n * 100);
+  const fmt = n => Number(n || 0).toLocaleString((typeof window !== 'undefined' && window.I18N && window.I18N.loc) || 'tr-TR', { maximumFractionDigits: 1 });
+  const pct = n => (typeof window !== 'undefined' && window.I18N && window.I18N.lang === 'en') ? fmt(n * 100) + '%' : '%' + fmt(n * 100);
 
   /* ---- GS1 / SSCC ----
      SSCC: 18 hane = uzantı hanesi (1) + GS1 firma öneki (7–10) + seri (kalan) + kontrol hanesi (1) */
