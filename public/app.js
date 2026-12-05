@@ -1,6 +1,6 @@
 /* YOYO – istemci uygulaması (ofis / yüklemeci / forklift) */
 'use strict';
-const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, ssccText, live, openIssues, ISSUE } = YE;
+const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE } = YE;
 const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır'];
 const STEPIC = ['kamyon', 'barkod-okut', 'forklift', 'kantar', 'muhur', 'sevk-tamam'];
 const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6 };
@@ -18,11 +18,11 @@ let ui = { tab: null, shipSel: null, flSel: null, flash: null, tmp: {}, draft: n
 let pendingRender = false, es = null;
 
 /* ---------- sunucu ile iletişim ---------- */
-async function api(method, url, data) {
+async function api(method, url, data, quiet, ms) {
   let r;
   try {
-    r = await fetch(url, { method, credentials: 'same-origin', headers: data ? { 'Content-Type': 'application/json' } : {}, body: data ? JSON.stringify(data) : undefined });
-  } catch (e) { toast('Sunucuya ulaşılamıyor. Wi-Fi bağlantısını kontrol edin.'); throw e; }
+    r = await fetch(url, { method, credentials: 'same-origin', signal: ms && window.AbortSignal && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined, headers: data ? { 'Content-Type': 'application/json' } : {}, body: data ? JSON.stringify(data) : undefined });
+  } catch (e) { if (!quiet) toast('Sunucuya ulaşılamıyor. Wi-Fi bağlantısını kontrol edin.'); e.offline = true; throw e; }
   if (r.status === 401 && url !== '/api/login') { st = null; showLogin(); throw new Error('auth'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { toast(j.error || 'İstek başarısız'); throw new Error(j.error || r.status); }
@@ -31,6 +31,7 @@ async function api(method, url, data) {
 let seenIssues = null; // ofis: yeni saha sorunlarını bildirmek için
 async function refresh() {
   st = await api('GET', '/api/state');
+  applyPending();
   if (st.me.role === 'ofis') {
     const now = new Set(st.shipments.flatMap(s => openIssues(s).map(u => s.id + '|' + u.code)));
     if (seenIssues) { const fresh = st.shipments.flatMap(s => openIssues(s).filter(u => !seenIssues.has(s.id + '|' + u.code)).map(u => `${s.plate} · ${u.code} (${ISSUE[u.issue.type]})`));
@@ -43,21 +44,109 @@ async function refresh() {
 function connectLive() {
   if (es) es.close();
   es = new EventSource('/api/events');
-  es.onopen = () => $('#live').classList.add('on');
+  es.onopen = () => { $('#live').classList.add('on'); flushOffline(); };
   es.onmessage = () => refresh().catch(() => {});
   es.onerror = () => $('#live').classList.remove('on');
 }
+/* ---------- çevrimdışı okutma kuyruğu ----------
+   Barkod okutma (scan) ve yerleştirme (place) bağlantı yokken cihazda sıraya alınır,
+   bağlantı gelince aynı sırayla sunucuya gönderilir. Sunucu her işlemi yeniden doğrular.
+   Kuyruğa almadan önce cihazdaki son bilgiyle yerel kontrol yapılır (yanlış araç, sıra dışı yük). */
+const OFFLINE_ACTIONS = ['scan', 'place'];
+const oqKey = () => 'yoyo-oq-' + (st && st.me ? st.me.id : '');
+function oqGet() { try { return JSON.parse(localStorage.getItem(oqKey()) || '[]'); } catch (e) { return []; } }
+function oqSet(q) { try { localStorage.setItem(oqKey(), JSON.stringify(q)); } catch (e) {} }
+const unitByKey = (s, raw) => { const k = scanKey(raw); return s.units.find(u => u.code === k || u.sscc === k); };
+// Bekleyen işlemleri ekrandaki duruma işle (sunucudan yeni durum gelse de kaybolmasın)
+function applyPending() {
+  if (!st) return;
+  for (const q of oqGet()) {
+    const s = byId(q.id); if (!s) continue;
+    const u = unitByKey(s, q.data.code); if (!u) continue;
+    if (q.action === 'scan' && !u.scanned) { u.scanned = q.t; u.pending = true; }
+    if (q.action === 'place' && s.plan && !u.loaded && (s.plan.seq[s.step] || {}).code === u.code) { u.loaded = q.t; u.pending = true; s.step++; }
+  }
+}
+// Bağlantı yokken yerel kontrol: kuyruğa alınabilirse null, değilse hata mesajı döner
+function offlineCheck(s, action, code) {
+  const u = unitByKey(s, code);
+  if (!u) return `HATA: ${scanKey(code)} bu araçta yok (çevrimdışı kontrol).`;
+  if (u.removed) return `HATA: ${u.code} ofis tarafından araçtan çıkarıldı.`;
+  if (u.issue) return `${u.code} için bildirilen sorun ofis kararını bekliyor.`;
+  if (action === 'scan') {
+    if (s.status !== 'ATANDI') return 'Bu aşamada okutma yapılamaz.';
+    if (u.scanned) return `${u.code} zaten okutuldu.`;
+    return null;
+  }
+  if (s.status !== 'YUKLENIYOR' || !s.plan) return 'Araç yükleme aşamasında değil.';
+  if (pendingPhoto(s)) return 'Sıradaki adım fotoğraf: fotoğraf göndermek için bağlantı gerekli.';
+  const cur = s.plan.seq[s.step];
+  if (!cur) return 'Tüm yükler zaten yerleştirildi.';
+  if (u.loaded) return `${u.code} zaten yüklendi.`;
+  if (u.code !== cur.code) return `SIRA DIŞI: önce ${cur.code} yüklenmeli.`;
+  return null;
+}
+function queueOffline(id, action, data) {
+  const s = byId(id);
+  const bad = s ? offlineCheck(s, action, data.code) : 'Araç bulunamadı.';
+  if (bad) { ui.flash = { id, type: /^HATA|SIRA/.test(bad) ? 'err' : 'warn', msg: bad }; feedback('err'); render(); return; }
+  const q = oqGet(); q.push({ id, action, data, t: Date.now() }); oqSet(q);
+  applyPending();
+  const u = unitByKey(s, data.code);
+  ui.flash = { id, type: 'warn', msg: `Bağlantı yok: ${u.code} cihazda sıraya alındı (${q.length} işlem bekliyor). Bağlantı gelince otomatik gönderilecek.` };
+  feedback('ok'); render();
+}
+let flushing = false, lastFail = 0;
+async function flushOffline() {
+  if (flushing || !st || !oqGet().length) return;
+  flushing = true;
+  const errs = []; let sent = 0;
+  try {
+    while (true) {
+      const q = oqGet(); if (!q.length) break;
+      const it = q[0];
+      try {
+        const r = await api('POST', `/api/shipments/${it.id}/${it.action}`, it.data, true, 10000);
+        sent++;
+        if (r.flash && r.flash.type === 'err') errs.push(r.flash.msg);
+      } catch (e) {
+        if (e.offline) { lastFail = Date.now(); break; } // hâlâ bağlantı yok: sırada kalsın
+        if (e.message === 'auth') break; // oturum düştü: yeniden girişten sonra gönderilir
+        errs.push(`${it.data.code}: ${e.message}`); // sunucu reddetti (yetki, silinmiş araç vb.)
+      }
+      oqSet(oqGet().slice(1));
+    }
+  } finally { flushing = false; }
+  if (sent) {
+    toast(`Bağlantı geldi: bekleyen ${sent} işlem gönderildi.`);
+    if (errs.length) { ui.flash = { type: 'err', msg: 'Çevrimdışı işlemlerden reddedilenler: ' + errs.join(' · ') }; feedback('err'); }
+    try { await refresh(); } catch (e) {}
+  }
+}
+window.addEventListener('online', () => flushOffline());
+setInterval(() => { if (oqGet().length) flushOffline(); }, 15000);
+function offlineBanner() {
+  const n = st ? oqGet().length : 0;
+  return n ? `<div class="flash warn">⏳ ${n} okutma cihazda bekliyor; bağlantı gelince otomatik gönderilecek. <button class="btn sm" onclick="flushOffline()">Şimdi dene</button></div>` : '';
+}
+
 // Barkod okuyucular çok hızlı okutur: işlemleri sırayla gönder
 let queue = Promise.resolve();
 function act(id, action, data) {
   queue = queue.then(async () => {
+    // Bağlantı yoksa veya önceden bekleyen okutma varsa sırayı bozmamak için kuyruğa ekle
+    const off = OFFLINE_ACTIONS.includes(action);
+    if (off && (!navigator.onLine || oqGet().length)) {
+      if (navigator.onLine && Date.now() - lastFail > 10000) await flushOffline();
+      if (!navigator.onLine || oqGet().length) return queueOffline(id, action, data);
+    }
     try {
-      const r = await api('POST', `/api/shipments/${id}/${action}`, data || {});
+      const r = await api('POST', `/api/shipments/${id}/${action}`, data || {}, off, off ? 10000 : 0);
       if (r.flash) { ui.flash = Object.assign({ id }, r.flash); feedback(r.flash.type); }
       if (r.flash && r.flash.type === 'ok' && ['weigh', 'seal', 'close', 'start'].includes(action)) ui.tmp = {};
       await refresh();
       if (ui.flash && ui.flash.id === id && !ui.flash.status) { const s = byId(id); ui.flash.status = s ? s.status : 'x'; }
-    } catch (e) {}
+    } catch (e) { if (e.offline && off) { lastFail = Date.now(); queueOffline(id, action, data); } }
   });
   return queue;
 }
@@ -164,7 +253,7 @@ function pageHead() {
       : ['Görevlerim', `Merhaba ${esc(first)}, şu an <span class="hl">atanmış araç</span> yok`, 'Ofis size araç atadığında burada otomatik görünür.'],
     forklift: ['Forklift ekranı', loading ? `<span class="hl">${loading} araç</span> yükleniyor` : 'Yükleme <span class="hl">bekleniyor</span>', 'Sıradaki yükü okutun; yeri, katı ve yönü ekranda.']
   }[ui.tab];
-  return `<div class="page-head"><span class="eyebrow">${H[0]}</span><h1>${H[1]}</h1><p>${H[2]}</p></div>`;
+  return `<div class="page-head"><span class="eyebrow">${H[0]}</span><h1>${H[1]}</h1><p>${H[2]}</p></div>${ui.tab === 'gorev' || ui.tab === 'forklift' ? offlineBanner() : ''}`;
 }
 function go(t) { ui.tab = t; ui.flash = null; render(); window.scrollTo(0, 0); }
 
@@ -624,7 +713,7 @@ function loaderFlow(s) {
     ${flashHTML(s)}${issueBanner(s)}${s.status === 'ATANDI' ? scanForm('prepScan') : ''}
     <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b><div class="row">${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.sscc ? '(00)' + next.sscc : next.code)})">Demo: sıradaki barkodu okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)})">${ic('sorun-uyari')}Sorun bildir</button></div></div>${bar(sc, n, sc === n)}
     ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no); return `<div class="sub" style="margin-top:12px"><b>${esc(o.no)}</b> · ${esc(o.customer)} <small>(${us.filter(u => u.scanned && !u.removed).length}/${us.filter(u => !u.removed).length})</small>
-      <div class="units">${us.map(u => `<span class="u ${u.removed ? 'rm' : u.issue ? 'iss' : u.scanned ? 'on' : ''}" title="${esc(prod(u.pid).name)}${u.sscc ? ' · SSCC ' + esc(u.sscc) : ''}${u.removed ? ' · çıkarıldı' : u.issue ? ' · ' + ISSUE[u.issue.type] : ''}">${u.removed ? '✕ ' : u.issue ? '⚠ ' : u.scanned ? '✓ ' : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
+      <div class="units">${us.map(u => `<span class="u ${u.removed ? 'rm' : u.issue ? 'iss' : u.scanned ? 'on' + (u.pending ? ' pend' : '') : ''}" title="${esc(prod(u.pid).name)}${u.sscc ? ' · SSCC ' + esc(u.sscc) : ''}${u.removed ? ' · çıkarıldı' : u.issue ? ' · ' + ISSUE[u.issue.type] : u.pending ? ' · gönderilmeyi bekliyor' : ''}">${u.removed ? '✕ ' : u.issue ? '⚠ ' : u.pending ? '⏳ ' : u.scanned ? '✓ ' : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
     <button class="btn accent lg" style="margin-top:16px" ${s.status === 'HAZIR' && !openIssues(s).length ? '' : 'disabled'} onclick="act(${J(s.id)},'start')">✓ Yükler Burada · yükleme planını başlat</button>`;
   } else if (s.status === 'YUKLENIYOR') {
     const ld = L.filter(u => u.loaded).length, pp = pendingPhoto(s), done = s.step >= s.plan.seq.length;
@@ -674,7 +763,7 @@ function vForklift() {
     ${cur.adr ? '<div class="note w">⚠ ADR’li yük: üzerine yük koymayın, sızıntı ve hasar kontrolü yapın.</div>' : ''}
     ${cur.fragile ? '<div class="note w">Kırılgan: dikkatli taşıyın, üzerine yük konmayacak.</div>' : ''}
     <div style="margin-top:12px">${scanForm('flScan')}</div>
-    <div class="row" style="margin-top:8px">${st.demo ? `<button class="btn sm ghost" onclick="flScan(${J(cur.code)})">Demo: doğru yükü okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)},${J(cur.code)})">⚠ Bu yükte sorun var</button></div>`;
+    <div class="row" style="margin-top:8px">${st.demo ? `<button class="btn sm ghost" onclick="flScan(${J(cur.code)})">Demo: doğru yükü okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)},${J(cur.code)})">${ic('sorun-uyari')}Bu yükte sorun var</button></div>`;
   return head + `<div class="card"><div class="card-h"><div><h2>${esc(s.plate)}</h2><small>${VT[s.vtype].name} · Yüklemeci: ${esc(s.loader)}</small></div><div style="min-width:160px">${bar(s.step, n)}</div></div>
   ${flashHTML(s)}${issueBanner(s)}${main}<div style="margin-top:16px">${planSVG(s, s.plan, pp ? null : cur && cur.code)}</div>
   <div class="row muted" style="font-size:12px;margin-top:6px;gap:14px"><span>Lacivert: sıradaki</span><span>Açık yeşil: tamam</span><span>Sarı: kısmi istif</span><span>Kesikli: bekliyor</span><span>⚠ ADR</span></div></div>`;
