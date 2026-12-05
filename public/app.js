@@ -433,7 +433,7 @@ function vOffice() {
 
   <div class="card"><div class="card-h"><h2>Veri</h2></div>
     <p class="muted" style="margin-top:0">Kayıtlar ve fotoğraf kanıtları sunucunun kalıcı deposunda (bulutta PostgreSQL, yerel kurulumda <code>data</code> klasörü) tutulur. İstediğiniz an tüm kayıtların bir kopyasını indirebilirsiniz.</p>
-    <a class="btn" href="/api/export" download>Kayıtları dışa aktar (JSON)</a>
+    <div class="row"><button class="btn primary" onclick="exportExcel()">${ic('excel-ice-aktar')}Excel'e aktar</button><a class="btn" href="/api/export" download>Tam yedek (JSON)</a></div>
   </div>`;
 }
 function gs1Card() {
@@ -779,7 +779,7 @@ function vReport() {
   const errs = all.reduce((a, s) => a + s.errors, 0), planned = all.filter(s => s.plan);
   const ftr = done.length ? done.filter(s => !s.errors).length / done.length : 0;
   const loaders = st.users.filter(u => u.role === 'yuklemeci');
-  return `<div class="card"><div class="card-h"><h2>Operasyon Özeti</h2><a class="btn sm" href="/api/export" download>Dışa aktar</a></div>
+  return `<div class="card"><div class="card-h"><h2>Operasyon Özeti</h2><div class="row"><button class="btn sm primary" onclick="exportExcel()">${ic('excel-ice-aktar')}Excel'e aktar</button><a class="btn sm ghost" href="/api/export" download>Yedek (JSON)</a></div></div>
   <div class="grid g4">
     <div class="kpi"><small>Toplam araç</small><b>${all.length}</b><small>${done.length} sevke hazır</small></div>
     <div class="kpi"><small>Ortalama yükleme süresi</small><b>${lt.length ? fmt(avg(lt)) : '—'} dk</b><small>Atamadan sevke: ${tt.length ? fmt(avg(tt)) : '—'} dk</small></div>

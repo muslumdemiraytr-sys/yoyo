@@ -214,3 +214,64 @@ function applyOrders() {
   ui.draft.orders = list; ui.tmp.importOrders = null; ui.preview = null; ui.draftErr = null;
   closeModal(); render(); toast(`${list.length} sipariş forma aktarıldı. Plaka, yüklemeci ve mühürü girip aracı atayın.`);
 }
+
+/* =================== Excel dışa aktarma ===================
+   Ofisin gördüğü tüm sevkiyatları çok sayfalı bir .xlsx dosyasına yazar.
+   Tarihler gerçek Excel tarih hücresidir (yerel saat), sayılar sayı olarak yazılır. */
+const XD = t => t ? { d: t } : '';                  // tarih işaretçisi
+const xPct = v => v == null ? '' : Math.round(v * 1000) / 10; // 0,123 → 12,3
+const xYesNo = v => v ? 'Evet' : 'Hayır';
+function xSheet(rows, widths) {
+  const ws = XLSX.utils.aoa_to_sheet(rows.map(r => r.map(v => v && typeof v === 'object' && 'd' in v ? '' : v)));
+  // Tarih hücreleri: yerel saate göre Excel seri numarası + biçim
+  rows.forEach((r, i) => r.forEach((v, j) => {
+    if (!(v && typeof v === 'object' && 'd' in v)) return;
+    const dt = new Date(v.d), ref = XLSX.utils.encode_cell({ r: i, c: j });
+    ws[ref] = { t: 'n', v: (v.d - dt.getTimezoneOffset() * 60000) / 86400000 + 25569, z: 'dd.mm.yyyy hh:mm:ss' };
+  }));
+  ws['!cols'] = rows[0].map((h, j) => ({ wch: widths && widths[j] || Math.min(48, Math.max(String(h).length + 2, ...rows.slice(1, 200).map(r => r[j] && typeof r[j] === 'object' ? 19 : String(r[j] ?? '').length + 1))) }));
+  if (rows.length > 1) ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: rows[0].length - 1 } }) };
+  return ws;
+}
+async function exportExcel() {
+  try {
+    if (!window.XLSX) { toast('Excel hazırlanıyor…'); await loadScript(XLSX_URL); }
+  } catch (e) { toast(e.message.replace('okuyucu', 'yazıcısı')); return; }
+  const O = location.origin, all = st.shipments, P = id => st.products.find(p => p.id === id) || {};
+  const issueRows = [], photoRows = [], logRows = [], unitRows = [];
+  const ship = [['Rapor no', 'Plaka', 'Araç tipi', 'Yüklemeci', 'Siparişler', 'Müşteriler', 'Durum', 'Birim', 'Çıkarılan birim', 'Yük (kg)', 'Dara (kg)', 'Beklenen brüt (kg)', 'Kantar (kg)', 'Sapma (%)', 'Kantar notu', 'Planlanan mühür', 'Takılan mühür', 'Mühür uyumu', 'Taban doluluğu (%)', 'Hacim doluluğu (%)', 'Atama', 'Doğrulama tamam', 'Yükleme başladı', 'Yükleme bitti', 'Tartım', 'Sevk', 'Yükleme süresi (dk)', 'Toplam süre (dk)', 'Engellenen hata', 'Açık sorun', 'Fotoğraf']];
+  for (const s of all) {
+    const L = live(s), T = s.times || {}, cust = o => (s.orders.find(x => x.no === o) || {}).customer || '';
+    const pos = new Map(((s.plan && s.plan.seq) || []).map(q => [q.code, q]));
+    const photos = [...s.photos.map(p => [p.name, p]), ...(s.weigh ? [['Kantar', s.weigh]] : []), ...(s.sealCheck ? [['Mühür ' + s.sealCheck.no, s.sealCheck]] : []),
+      ...(s.photosVoid || []).map(p => ['GEÇERSİZ · ' + p.name, p])];
+    s.units.forEach(u => [].concat(u.issueClosed || [], u.issue ? [Object.assign({ open: true }, u.issue)] : []).forEach(i => {
+      issueRows.push([s.id, s.plate, u.code, ISSUE[i.type] || i.type, i.note || '', i.who || '', XD(i.t), i.open ? 'Karar bekliyor' : i.decision === 'remove' ? 'Araçtan çıkarıldı' : i.decision === 'ok' ? 'Giderildi, devam' : (i.decision || ''), i.by || '', XD(i.at), i.dnote || '']);
+      if (i.url) photos.push([`Sorun · ${u.code} · ${ISSUE[i.type] || ''}`, i]);
+    }));
+    photos.forEach(([name, p]) => photoRows.push([s.id, s.plate, name, XD(p.t), p.who || '', p.sha256 || '', p.url ? O + p.url : '']));
+    s.log.forEach(l => logRows.push([s.id, s.plate, XD(l.t), l.who, { ok: 'Bilgi', warn: 'Uyarı', err: 'Hata' }[l.type] || l.type || '', l.msg]));
+    s.units.forEach(u => { const p = P(u.pid), q = pos.get(u.code);
+      unitRows.push([s.id, s.plate, u.order, cust(u.order), u.code, u.sscc || '', p.sku || '', p.name || '', p.kg ?? '', q ? q.row : '', q ? q.side : '', q ? q.layer : '',
+        XD(u.scanned), XD(u.loaded), u.removed ? 'Çıkarıldı' : u.issue ? 'Sorun: ' + (ISSUE[u.issue.type] || '') : u.loaded ? 'Yüklendi' : u.scanned ? 'Doğrulandı' : 'Bekliyor', u.removed ? u.removed.reason : '']); });
+    const kg = L.reduce((a, u) => a + (P(u.pid).kg || 0), 0);
+    ship.push([s.id, s.plate, VT[s.vtype] ? VT[s.vtype].name : s.vtype, s.loader, s.orders.map(o => o.no).join(', '), [...new Set(s.orders.map(o => o.customer))].join(', '),
+      STATUS[s.status] || s.status, L.length, s.units.length - L.length, kg, s.tare, s.tare + kg,
+      s.weigh ? s.weigh.kg : '', s.weigh ? Math.round(s.weigh.diff * 1000) / 10 : '', s.weigh ? s.weigh.note || '' : '',
+      s.seal || '', s.sealCheck ? s.sealCheck.no : '', s.sealCheck ? (s.sealCheck.no === s.seal ? 'Uygun' : 'FARKLI') : '',
+      s.plan ? xPct(s.plan.stats.floor) : '', s.plan ? xPct(s.plan.stats.volume) : '',
+      XD(T.created), XD(T.prepDone), XD(T.loadStart), XD(T.loadDone), XD(T.weighed), XD(T.sealed),
+      mins(T.loadStart, T.loadDone) ?? '', mins(T.created, T.sealed) ?? '', s.errors || 0, openIssues(s).length, photos.length]);
+  }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, xSheet(ship), 'Sevkiyatlar');
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Sipariş', 'Müşteri', 'Birim kodu', 'SSCC', 'Stok kodu', 'Ürün', 'Ağırlık (kg)', 'Sıra', 'Konum', 'Kat', 'Okutma', 'Yükleme', 'Durum', 'Çıkarılma nedeni'], ...unitRows]), 'Birimler');
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Birim', 'Sorun', 'Not', 'Bildiren', 'Bildirim zamanı', 'Karar', 'Karar veren', 'Karar zamanı', 'Karar notu'], ...issueRows]), 'Sorunlar');
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Fotoğraf', 'Zaman', 'Çeken', 'SHA-256', 'Adres'], ...photoRows], [16, 12, 34, 19, 18, 66, 60]), 'Fotoğraflar');
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Zaman', 'Kişi', 'Tür', 'Olay'], ...logRows], [16, 12, 19, 18, 8, 90]), 'Olaylar');
+  XLSX.utils.book_append_sheet(wb, xSheet([['Stok kodu', 'Ürün', 'Boy (cm)', 'En (cm)', 'Yükseklik (cm)', 'Ağırlık (kg)', 'İstiflenebilir', 'Kırılgan', 'ADR sınıfı'],
+    ...st.products.map(p => [p.sku || '', p.name, p.l, p.w, p.h, p.kg, xYesNo(p.stack), xYesNo(p.fragile), p.adr || ''])]), 'Ürünler');
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  XLSX.writeFile(wb, `yoyo-sevkiyatlar-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.xlsx`, { compression: true });
+  toast(`Excel hazır: ${all.length} sevkiyat, ${unitRows.length} birim.`);
+}
