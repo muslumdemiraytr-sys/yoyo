@@ -5,7 +5,7 @@ const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'S
 const STEPIC = ['kamyon', 'barkod-okut', 'forklift', 'kantar', 'muhur', 'sevk-tamam'];
 const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6 };
 const ROLE = { ofis: 'Ofis', yuklemeci: 'Yüklemeci', forklift: 'Forklift Operatörü' };
-const TABS = { ofis: [['ofis', 'Ofis Paneli'], ['rapor', 'Raporlar']], yuklemeci: [['gorev', 'Görevlerim']], forklift: [['forklift', 'Forklift Ekranı']] };
+const TABS = { ofis: [['ofis', 'Ofis Paneli'], ['rapor', 'Raporlar'], ['yardim', 'Nasıl kullanılır?']], yuklemeci: [['gorev', 'Görevlerim'], ['yardim', 'Nasıl kullanılır?']], forklift: [['forklift', 'Forklift Ekranı'], ['yardim', 'Nasıl kullanılır?']] };
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -181,6 +181,7 @@ async function showLogin() {
       <span class="eyebrow">Depo ve sevkiyat platformu</span>
       <h1>Her yükü doğrula, <span class="lime">sevke hazır</span> çıkar.</h1>
       <p>Ofis, yüklemeci ve forklift operatörü aynı canlı ekranda. Barkod doğrulama, akıllı yükleme planı, fotoğraf, kantar ve mühür kaydı tek akışta.</p>
+      <div class="hero-links"><a class="btn sm" href="#nedir">YOYO nedir?</a><a class="btn sm" href="#nasil">Nasıl kullanılır?</a></div>
     </div>
     <div class="login-card">
     <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:16px"><h2 style="margin:0">Giriş yap</h2><button type="button" class="btn sm ghost" data-noi18n onclick="I18N.toggle()" title="Language / Dil">${window.I18N ? I18N.other : 'English'}</button></div>
@@ -196,7 +197,9 @@ async function showLogin() {
       <div><span class="ic">1</span><b>Barkodla doğrula</b><small>Tüm yükler okutulmadan yükleme başlamaz.</small></div>
       <div><span class="ic">2</span><b>Plana göre yükle</b><small>Forkliftçi her yükün yerini, katını ve yönünü görür.</small></div>
       <div><span class="ic">3</span><b>Kanıtla kapat</b><small>Fotoğraf, kantar ve mühür kayıt altında.</small></div>
-    </div>`;
+    </div>
+    ${homeGuide(false)}`;
+  loadArt().then(() => { if ($('#app').dataset.view === 'login') document.querySelectorAll('.home [data-ic]').forEach(e => { e.innerHTML = ic(e.dataset.ic); }); });
   try { const last = localStorage.getItem('yoyo-last-user'); if (last && users.some(u => u.id === last)) $('#lu').value = last; } catch (e) {}
   $('#lp').focus();
 }
@@ -208,12 +211,97 @@ async function login(f) {
   await start();
 }
 async function logout() { try { await api('POST', '/api/logout'); } catch (e) {} st = null; showLogin(); }
+
+/* ---------- ana sayfa: YOYO nedir, nasıl kullanılır ---------- */
+// Girişten önce giriş ekranının altında, girişten sonra "Nasıl kullanılır?" sekmesinde gösterilir
+function homeGuide(inApp) {
+  const I = n => `<span class="hic" data-ic="${n}">${inApp ? ic(n) : ''}</span>`;
+  const roles = [
+    ['kamyon', 'Ofis', 'Aracı atar, siparişleri ve ürün kartlarını girer, yüklemeyi canlı izler.', ['Araç, plaka, yüklemeci ve mühür numarasını atar', 'Siparişleri elle ya da Excel/CSV ile ekler', 'Sahadan gelen sorunlara karar verir', 'Teslim raporunu ve Excel dökümünü alır']],
+    ['barkod-okut', 'Yüklemeci', 'Telefonundan kendi görevini görür ve aracı baştan sona kapatır.', ['Hazırlık alanındaki tüm yükleri okutur', '“Yükler Burada” onayını verir', 'İstenen aşamalarda fotoğraf çeker', 'Kantar ağırlığını ve mühür numarasını girer']],
+    ['forklift', 'Forklift operatörü', 'Sıradaki yükün araçta nereye, hangi kata ve hangi yönde gideceğini görür.', ['Yükü okutarak yerleştirir', 'Sıra dışı yük ekranda engellenir', 'Kırılgan ve tehlikeli yük uyarılarını görür', 'Bağlantı koparsa okutmalar cihazda bekler']]
+  ];
+  const steps = [
+    ['kamyon', 'Araç ataması', 'Ofis', 'Plaka, araç tipi, yüklemeci, mühür numarası ve siparişler girilir. Sistem yükleme planını hemen önizler; isterseniz sürücü, rampa randevusu ve belge bilgileri de eklenir.'],
+    ['barkod-okut', 'Barkod doğrulama', 'Yüklemeci', 'Hazırlık alanındaki her palet ve koli okutulur. Araca ait olmayan, eksik ya da sorunlu yük anında uyarı verir; tümü doğrulanmadan yükleme başlamaz.'],
+    ['plan-ustten', '“Yükler Burada” ve yükleme planı', 'Yüklemeci', 'Onay verilince plan kesinleşir: ağırlık, istif, kırılganlık, tehlikeli madde (ADR) ve teslim sırası dikkate alınır; son durağın yükü en içe konur.'],
+    ['forklift', 'Yükleme', 'Forklift operatörü', 'Her yük okutulduğunda ekranda sırası, konumu (sol/orta/sağ), katı ve yönü görünür. Boş araç, yarı ve son yükleme fotoğrafları istenir.'],
+    ['kantar', 'Kantar', 'Yüklemeci', 'Araç tartılır ve beklenen ağırlıkla karşılaştırılır. Sapma toleransı aşarsa açıklama zorunludur.'],
+    ['muhur', 'Mühür ve sevk', 'Yüklemeci', 'Mühür numarası okutulur ve fotoğraflanır; sistemdeki numarayla eşleşirse araç “Sevke Hazır” olur. Teslim raporu (PDF) tek tıkla alınır.']
+  ];
+  const start = [
+    ['Ofis olarak giriş yapın', 'İlk girişte yönetici PIN’inizle girin ve PIN’inizi değiştirin.'],
+    ['Personeli ekleyin', 'Ofis Paneli → Personel ve Erişim: her yüklemeci ve forklift operatörü için ad, rol ve PIN.'],
+    ['Ürün kartlarını girin', 'Ölçü, ağırlık, istif ve ADR bilgileriyle tek tek ya da Excel/CSV şablonuyla toplu.'],
+    ['İlk aracı atayın', 'Yeni Araç Ataması formunu doldurun; yüklemecinin telefonunda görev hemen görünür.'],
+    ['Sahada telefonla kullanın', 'Personel kendi adı ve PIN’iyle girer. Telefonda “Ana ekrana ekle” ile uygulama gibi açılır.']
+  ];
+  const feats = [
+    ['barkod-okut', 'El terminali veya kamera', 'Bluetooth/el terminali okuyucular ve telefon kamerası ile barkod okutma.'],
+    ['plan-ustten', 'Akıllı yükleme planı', 'Araç tabanına göre yerleşim, istif sınırları, kırılgan ve ADR kuralları.'],
+    ['palet', 'GS1 / SSCC etiketleri', 'Firma önekinizle uluslararası geçerli palet etiketleri basılır.'],
+    ['excel-ice-aktar', 'Excel / CSV', 'Sipariş ve ürünleri içe aktarın; tüm kayıtları Excel olarak indirin.'],
+    ['kamera-kanit', 'Fotoğraf kanıtı', 'Her fotoğraf zaman damgası ve parmak iziyle (SHA-256) saklanır.'],
+    ['rapor-pdf', 'Teslim raporu', 'Araç, yük, fotoğraf, kantar ve mühür bilgileriyle imzaya hazır PDF.'],
+    ['sorun-uyari', 'Sorun bildirimi', 'Hasarlı ya da eksik yük sahadan bildirilir, ofis karar verir.'],
+    ['sevk-tamam', 'Çevrimdışı okutma', 'Wi-Fi koparsa okutmalar cihazda bekler, bağlantı gelince gönderilir.'],
+    ['muhur', 'Gizlilik (KVKK)', 'Sürücü kimliği ve kişisel bilgiler yalnızca ofise görünür.']
+  ];
+  const faq = [
+    ['Kurulum gerekiyor mu?', 'Hayır. YOYO tarayıcıdan açılır; bilgisayar, tablet ve telefonda çalışır.'],
+    ['İnternet koparsa ne olur?', 'Barkod okutmaları cihazda sıraya alınır ve bağlantı gelince aynı sırayla otomatik gönderilir. Fotoğraf, kantar ve mühür için bağlantı gerekir.'],
+    ['Hangi barkodlar okunur?', 'GS1-128 (SSCC), EAN-13, ITF-14 ve Code 128 gibi yaygın barkodlar. El terminali her cihazda çalışır; telefon kamerası Android Chrome’da ve güvenli (HTTPS) bağlantıda çalışır.'],
+    ['PIN’imi unuttum, ne yapmalıyım?', 'Ofis yöneticisi Personel ve Erişim bölümünden size yeni PIN verebilir.'],
+    ['Yanlış yük araca yüklenebilir mi?', 'Hayır. Araca ait olmayan, plan dışı ya da sırası gelmemiş yük ve yanlış mühür sunucuda reddedilir; her deneme kayda geçer.'],
+    ['İngilizce kullanılabilir mi?', 'Evet. Üst çubuktaki EN / TR düğmesiyle dil değişir; Excel dökümü de seçili dilde alınır.']
+  ];
+  return `<div class="home${inApp ? ' in-app' : ''}">
+  <section class="hsec" id="nedir">
+    <span class="eyebrow">YOYO nedir?</span>
+    <h2>Depodan çıkan her aracın doğru, eksiksiz ve kanıtlı yüklenmesi</h2>
+    <p class="lead">YOYO, depo ve sevkiyat ekipleri için web tabanlı bir yükleme ve operasyon platformudur. Ofis aracı atar, sistem yükleme planını hazırlar; sahada her yük barkodla doğrulanır ve araç fotoğraf, kantar ve mühür kaydıyla sevke çıkar. Kurulum gerekmez: telefon, tablet ve bilgisayar tarayıcısında çalışır.</p>
+    <div class="hgrid g3">
+      <div class="hcard"><b>Yanlış yük çıkmaz</b><small>Araca ait olmayan ya da eksik yük, yükleme başlamadan yakalanır.</small></div>
+      <div class="hcard"><b>Araç doğru doldurulur</b><small>Ağırlık, istif, kırılganlık ve teslim sırasına göre plan hazırlanır.</small></div>
+      <div class="hcard"><b>Her adım kayıt altında</b><small>Kim, ne zaman, ne yaptı; fotoğraf, kantar ve mühürle birlikte raporlanır.</small></div>
+    </div>
+  </section>
+  <section class="hsec">
+    <span class="eyebrow">Kim ne yapar?</span>
+    <h2>Üç rol, tek canlı ekran</h2>
+    <div class="hgrid g3">${roles.map(([i, t, d, l]) => `<div class="hcard">${I(i)}<b>${t}</b><small>${d}</small><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></div>`).join('')}</div>
+  </section>
+  <section class="hsec" id="nasil">
+    <span class="eyebrow">Nasıl kullanılır?</span>
+    <h2>Altı adımda bir sevkiyat</h2>
+    <ol class="hsteps">${steps.map(([i, t, w, d], n) => `<li><span class="hnum">${n + 1}</span>${I(i)}<div><b>${t}</b><span class="hwho">${w}</span><p>${d}</p></div></li>`).join('')}</ol>
+  </section>
+  <section class="hsec">
+    <span class="eyebrow">Başlarken</span>
+    <h2>İlk gün yapılacaklar</h2>
+    <ol class="hstart">${start.map(([t, d]) => `<li><b>${t}</b><small>${d}</small></li>`).join('')}</ol>
+  </section>
+  <section class="hsec">
+    <span class="eyebrow">Özellikler</span>
+    <h2>Sahada ihtiyaç duyulan her şey</h2>
+    <div class="hgrid g3">${feats.map(([i, t, d]) => `<div class="hcard">${I(i)}<b>${t}</b><small>${d}</small></div>`).join('')}</div>
+  </section>
+  <section class="hsec">
+    <span class="eyebrow">Sık sorulanlar</span>
+    <h2>Merak edilenler</h2>
+    <div class="hfaq">${faq.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div>
+  </section>
+  ${inApp ? '' : `<section class="hcta"><h2>Başlamaya hazır mısınız?</h2><p>Adınızı seçin, PIN’inizi girin.</p><button class="btn lg accent" type="button" onclick="window.scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => $('#lp') && $('#lp').focus(), 400)">Giriş yap</button></section>`}
+</div>`;
+}
 /* ---------- ikonlar ve illüstrasyonlar (public/img) ---------- */
 // Sprite ve illüstrasyonlar sayfaya satır içi eklenir: renkler temadan (currentColor) gelir
 const ILL = {};
 const ic = n => `<svg class="yi" aria-hidden="true" focusable="false"><use href="#yi-${n}"/></svg>`;
 const ill = (n, w) => ILL[n] ? `<div class="ill" style="max-width:${w || 260}px" aria-hidden="true">${ILL[n]}</div>` : '';
-async function loadArt() {
+let artLoaded = null;
+function loadArt() { return artLoaded || (artLoaded = loadArtOnce()); }
+async function loadArtOnce() {
   const get = u => fetch(u).then(r => r.ok ? r.text() : '').catch(() => '');
   const [sp, ...il] = await Promise.all(['img/ikonlar/sprite.svg', ...['bos-arac-listesi', 'yukleme-tamam', 'sorun-bekliyor'].map(n => 'img/illustrasyonlar/' + n + '.svg')].map(get));
   if (sp) { const d = document.createElement('div'); d.innerHTML = sp; d.firstElementChild && document.body.prepend(d.firstElementChild); }
@@ -237,7 +325,7 @@ function render() {
   $('#head').hidden = false;
   $('#meName').textContent = `${st.me.name} · ${ROLE[st.me.role]}`;
   $('#tabs').innerHTML = TABS[st.me.role].map(([k, n]) => `<button class="${ui.tab === k ? 'on' : ''}" onclick="go('${k}')">${n}</button>`).join('');
-  $('#app').innerHTML = pageHead() + ({ ofis: vOffice, rapor: vReport, gorev: vLoader, forklift: vForklift })[ui.tab]();
+  $('#app').innerHTML = pageHead() + ({ ofis: vOffice, rapor: vReport, gorev: vLoader, forklift: vForklift, yardim: () => homeGuide(true) })[ui.tab]();
   $('#app').dataset.view = ui.tab;
   const si = $('#scanIn'); if (si && !matchMedia('(pointer:coarse)').matches) si.focus();
 }
@@ -252,6 +340,7 @@ function pageHead() {
     gorev: activeN ? ['Görevlerim', `Merhaba ${esc(first)}, <span class="hl">sıradaki araç</span> hazır`, 'Barkodları okutun, “Yükler Burada” onayını verin, kantar ve mühürle kapatın.']
       : sh.length ? ['Görevlerim', `Merhaba ${esc(first)}, tüm araçlar <span class="hl">sevke hazır</span>`, 'Bekleyen göreviniz yok. Ofis yeni araç atadığında burada otomatik görünür.']
       : ['Görevlerim', `Merhaba ${esc(first)}, şu an <span class="hl">atanmış araç</span> yok`, 'Ofis size araç atadığında burada otomatik görünür.'],
+    yardim: ['Nasıl kullanılır?', `<span class="hl">Adım adım</span> YOYO ile sevkiyat`, 'Kim ne yapar, bir araç nasıl yüklenir ve sevke hazırlanır, hepsi bu sayfada.'],
     forklift: ['Forklift ekranı', loading ? `<span class="hl">${loading} araç</span> yükleniyor` : 'Yükleme <span class="hl">bekleniyor</span>', 'Sıradaki yükü okutun; yeri, katı ve yönü ekranda.']
   }[ui.tab];
   return `<div class="page-head"><span class="eyebrow">${H[0]}</span><h1>${H[1]}</h1><p>${H[2]}</p></div>${ui.tab === 'gorev' || ui.tab === 'forklift' ? offlineBanner() : ''}`;
