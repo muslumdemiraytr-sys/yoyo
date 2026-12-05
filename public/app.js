@@ -179,7 +179,7 @@ async function showLogin() {
     <div>
       <div class="logo" style="margin-bottom:28px"><img class="logo-mark" src="logo-192.png" alt="yo² logosu" style="width:56px;height:56px;border-radius:8px"><div><b style="color:#fff">yoyo</b><small style="color:#cfcde6">Yükleme &amp; Operasyon</small></div></div>
       <span class="eyebrow">Depo ve sevkiyat platformu</span>
-      <h1>Her yükü doğrula, <span class="lime">sevke hazır</span> çıkar.</h1>
+      <h1>Depodan çıkan her araç <span class="lime rot" aria-live="off"><span class="rot-w">barkodla doğrulanır.</span></span></h1>
       <p>Ofis, yüklemeci ve forklift operatörü aynı canlı ekranda. Barkod doğrulama, akıllı yükleme planı, fotoğraf, kantar ve mühür kaydı tek akışta.</p>
       <div class="hero-links"><a class="btn sm" href="#nedir">YOYO nedir?</a><a class="btn sm" href="#nasil">Nasıl kullanılır?</a></div>
     </div>
@@ -198,7 +198,9 @@ async function showLogin() {
       <div><span class="ic">2</span><b>Plana göre yükle</b><small>Forkliftçi her yükün yerini, katını ve yönünü görür.</small></div>
       <div><span class="ic">3</span><b>Kanıtla kapat</b><small>Fotoğraf, kantar ve mühür kayıt altında.</small></div>
     </div>
+    ${homeMarquee()}
     ${homeGuide(false)}`;
+  homeMotion();
   loadArt().then(() => { if ($('#app').dataset.view === 'login') document.querySelectorAll('.home [data-ic]').forEach(e => { e.innerHTML = ic(e.dataset.ic); }); });
   try { const last = localStorage.getItem('yoyo-last-user'); if (last && users.some(u => u.id === last)) $('#lu').value = last; } catch (e) {}
   $('#lp').focus();
@@ -256,6 +258,7 @@ function homeGuide(inApp) {
     ['İngilizce kullanılabilir mi?', 'Evet. Üst çubuktaki EN / TR düğmesiyle dil değişir; Excel dökümü de seçili dilde alınır.']
   ];
   return `<div class="home${inApp ? ' in-app' : ''}">
+  ${inApp ? '' : homeDemo()}
   <section class="hsec" id="nedir">
     <span class="eyebrow">YOYO nedir?</span>
     <h2>Depodan çıkan her aracın doğru, eksiksiz ve kanıtlı yüklenmesi</h2>
@@ -293,6 +296,105 @@ function homeGuide(inApp) {
   </section>
   ${inApp ? '' : `<section class="hcta"><h2>Başlamaya hazır mısınız?</h2><p>Adınızı seçin, PIN’inizi girin.</p><button class="btn lg accent" type="button" onclick="window.scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => $('#lp') && $('#lp').focus(), 400)">Giriş yap</button></section>`}
 </div>`;
+}
+
+/* ---------- ana sayfa hareketleri ---------- */
+// Döngüyle değişen başlık, kendi kendine oynayan yükleme demosu, kayan yetenek şeridi ve kaydırınca beliren bölümler.
+// "Hareketi azalt" tercihi açıksa hiçbiri çalışmaz; içerik baştan görünür.
+const HERO_ROT = ['barkodla doğrulanır.', 'plana göre yüklenir.', 'kantarda tartılır.', 'mühürle kapanır.', 'sevke hazır çıkar.'];
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function homeMarquee() {
+  const pills = ['GS1-128 · SSCC', 'EAN-13 · ITF-14', 'ADR · UN No', 'FIFO · FEFO · LIFO', 'Excel / CSV', 'e-İrsaliye', 'KVKK', 'Çevrimdışı okutma', 'Fotoğraf kanıtı', 'Kantar', 'Mühür', 'Teslim raporu (PDF)', 'Çok duraklı teslimat', 'Soğuk zincir'];
+  const row = pills.map(p => `<span>${p}</span>`).join('');
+  return `<div class="hmarq" aria-hidden="true"><div class="hmarq-in">${row}${row}</div></div>`;
+}
+function homeDemo() {
+  const rows = ['SIP-2001-001', 'SIP-2001-002', 'SIP-2001-003', 'SIP-2002-001', 'SIP-2002-002', 'SIP-2002-003'];
+  const stages = ['Atandı', 'Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır'];
+  return `<section class="hsec hdemo-wrap" aria-label="YOYO yükleme akışı animasyonu">
+    <span class="eyebrow">Canlı önizleme</span>
+    <h2>Bir aracın yolculuğu, baştan sona</h2>
+    <div class="hdemo" id="hdemo" aria-hidden="true">
+      <div class="hd-top"><span class="hd-plate">34 YYO 101</span><span class="hd-veh">Tır · 13,6 m</span><span class="hd-live"><i></i>canlı</span></div>
+      <div class="hd-body">
+        <div class="hd-list">
+          <div class="hd-lh"><b>Barkod doğrulama</b><span class="hd-cnt"><span data-n>0</span>/${rows.length}</span></div>
+          <div class="hd-beam"></div>
+          ${rows.map((r, i) => `<div class="hd-row" data-r="${i}"><span class="hd-code">${r}</span><span class="hd-ok">✓</span></div>`).join('')}
+          <div class="hd-toast">✓ Yükler Burada</div>
+        </div>
+        <div class="hd-right">
+          <div class="hd-truck"><div class="hd-cab"></div><div class="hd-cargo">${rows.map((_, i) => `<div class="hd-slot" data-s="${i}"><div class="hd-pal">${i + 1}</div></div>`).join('')}</div><div class="hd-door"></div></div>
+          <div class="hd-meta">
+            <div class="hd-kantar"><small>Kantar</small><b><span data-kg>0</span> kg</b></div>
+            <div class="hd-seal"><small>Mühür</small><b>MH-778201</b><span class="hd-stamp">✓</span></div>
+          </div>
+          <div class="hd-done">✓ Sevke Hazır</div>
+        </div>
+      </div>
+      <div class="hd-steps">${stages.map((t, i) => `<span data-st="${i}">${t}</span>`).join('')}</div>
+    </div>
+  </section>`;
+}
+let motionRun = 0;
+function homeMotion() {
+  const run = ++motionRun, alive = () => run === motionRun && $('#app').dataset.view === 'login';
+  const root = $('#app .home');
+  if (!root) return;
+  if (calm() || !('IntersectionObserver' in window)) { root.classList.add('still'); return; }
+  // kaydırınca belirme
+  const items = [...document.querySelectorAll('#app .hsec, #app .hcard, #app .hsteps li, #app .hstart li, #app .hfaq details, #app .features > div')];
+  items.forEach(e => {
+    e.classList.add('rv');
+    const sib = [...e.parentNode.children].filter(x => x.tagName === e.tagName);
+    e.style.setProperty('--d', (Math.min(sib.indexOf(e), 8) * 70) + 'ms');
+  });
+  const io = new IntersectionObserver(es => es.forEach(x => { if (x.isIntersecting) { x.target.classList.add('in'); io.unobserve(x.target); } }), { rootMargin: '0px 0px -8% 0px' });
+  items.forEach(e => io.observe(e));
+  // dönen başlık
+  const rot = $('#app .rot');
+  if (rot) {
+    let k = 0;
+    const tick = () => {
+      if (!alive()) return;
+      k = (k + 1) % HERO_ROT.length;
+      const old = rot.querySelector('.rot-w'), nw = document.createElement('span');
+      nw.className = 'rot-w enter'; nw.textContent = HERO_ROT[k];
+      old.classList.add('leave'); rot.appendChild(nw);
+      setTimeout(() => old.remove(), 500);
+      setTimeout(tick, 2600);
+    };
+    setTimeout(tick, 2600);
+  }
+  // yükleme demosu: ekranda görünürken oynar
+  const d = $('#hdemo');
+  if (!d) return;
+  let visible = false, playing = false;
+  new IntersectionObserver(es => { visible = es[0].isIntersecting; if (visible && !playing) play(); }, { threshold: 0.25 }).observe(d);
+  const q = (s, all) => all ? [...d.querySelectorAll(s)] : d.querySelector(s);
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const stage = i => { d.dataset.stage = i; q('[data-st]', 1).forEach(e => { const n = +e.dataset.st; e.classList.toggle('on', n === i); e.classList.toggle('done', n < i); }); };
+  const count = (el, to, ms) => new Promise(r => { const t0 = performance.now(); const f = t => { const p = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - p, 3); el.textContent = fmt(Math.round(to * e)); p < 1 ? requestAnimationFrame(f) : r(); }; requestAnimationFrame(f); });
+  async function play() {
+    playing = true;
+    while (alive() && visible) {
+      d.classList.remove('hd-scanning', 'hd-planning', 'hd-sealed', 'hd-ready');
+      q('.hd-row', 1).forEach(e => e.classList.remove('ok', 'gone'));
+      q('.hd-slot', 1).forEach(e => e.classList.remove('fill'));
+      q('[data-n]').textContent = '0'; q('[data-kg]').textContent = '0';
+      stage(0); await wait(900);
+      stage(1); d.classList.add('hd-scanning');
+      for (let i = 0; i < 6 && alive(); i++) { await wait(430); q(`.hd-row[data-r="${i}"]`).classList.add('ok'); q('[data-n]').textContent = i + 1; }
+      await wait(350); d.classList.remove('hd-scanning'); d.classList.add('hd-planning'); await wait(1100);
+      stage(2);
+      for (let i = 0; i < 6 && alive(); i++) { q(`.hd-row[data-r="${i}"]`).classList.add('gone'); q(`.hd-slot[data-s="${i}"]`).classList.add('fill'); await wait(480); }
+      d.classList.remove('hd-planning');
+      stage(3); await count(q('[data-kg]'), 23470, 1100); await wait(500);
+      stage(4); d.classList.add('hd-sealed'); await wait(1000);
+      stage(5); d.classList.add('hd-ready'); await wait(3200);
+    }
+    playing = false;
+  }
 }
 /* ---------- ikonlar ve illüstrasyonlar (public/img) ---------- */
 // Sprite ve illüstrasyonlar sayfaya satır içi eklenir: renkler temadan (currentColor) gelir
