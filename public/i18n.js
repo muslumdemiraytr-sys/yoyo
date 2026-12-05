@@ -115,6 +115,8 @@
       if (px) { var core = tr(px[2]); if (core !== px[2]) r = px[1] + core + (px[3] || ''); }
     }
     if (r == null) return raw;
+    // İngilizce tekil: "1 units" → "1 unit" (Türkçede sayıdan sonra isim tekil kaldığı için kalıplar çoğul yazılır)
+    r = r.replace(/(^|[^\d.,])1 (unit|error|issue|vehicle|order|product|case|stack|layer|day|row|record|photo|pallet|stop|item|line|scan|minute|task)s\b/g, '$11 $2');
     var lead = /^\s*/.exec(str)[0], trail = /\s*$/.exec(str)[0];
     return lead + r + trail;
   }
