@@ -157,7 +157,9 @@ function pageHead() {
   const H = {
     ofis: ['Ofis paneli', `Bugün <span class="hl">${activeN} araç</span> sahada`, 'Araç atayın, yükleme planını önizleyin, her adımı canlı izleyin.'],
     rapor: ['Raporlar', `Operasyonu <span class="hl">ölçün</span>`, 'Süreler, engellenen hatalar, doluluk ve personel performansı.'],
-    gorev: ['Görevlerim', `Merhaba ${esc(first)}, <span class="hl">sıradaki araç</span> hazır`, 'Barkodları okutun, “Yükler Burada” onayını verin, kantar ve mühürle kapatın.'],
+    gorev: activeN ? ['Görevlerim', `Merhaba ${esc(first)}, <span class="hl">sıradaki araç</span> hazır`, 'Barkodları okutun, “Yükler Burada” onayını verin, kantar ve mühürle kapatın.']
+      : sh.length ? ['Görevlerim', `Merhaba ${esc(first)}, tüm araçlar <span class="hl">sevke hazır</span>`, 'Bekleyen göreviniz yok. Ofis yeni araç atadığında burada otomatik görünür.']
+      : ['Görevlerim', `Merhaba ${esc(first)}, şu an <span class="hl">atanmış araç</span> yok`, 'Ofis size araç atadığında burada otomatik görünür.'],
     forklift: ['Forklift ekranı', loading ? `<span class="hl">${loading} araç</span> yükleniyor` : 'Yükleme <span class="hl">bekleniyor</span>', 'Sıradaki yükü okutun; yeri, katı ve yönü ekranda.']
   }[ui.tab];
   return `<div class="page-head"><span class="eyebrow">${H[0]}</span><h1>${H[1]}</h1><p>${H[2]}</p></div>`;
