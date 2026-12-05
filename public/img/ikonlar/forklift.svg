@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="yi-forklift-t">
+  <title id="yi-forklift-t">Forklift</title>
+  <path d="M3 16v-4.5a1 1 0 0 1 1-1h8.5V16"/>
+  <path d="M5 10.5V4h4.5l3 6.5"/>
+  <path d="M17 3v17h4.5"/>
+  <path d="M12.5 13h4.5"/>
+  <circle cx="5.5" cy="18.5" r="2"/>
+  <circle cx="12.5" cy="18.5" r="2"/>
+</svg>
