@@ -1,0 +1,12 @@
+{
+  "name": "yoyo-app",
+  "version": "1.0.0",
+  "description": "YOYO – yapay zekâ destekli yükleme ve depo operasyon yönetim platformu",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "demo": "YOYO_DEMO=1 node server.js"
+  },
+  "engines": { "node": ">=18" }
+}

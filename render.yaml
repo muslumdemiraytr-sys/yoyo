@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: yoyo
+    runtime: node
+    plan: free
+    buildCommand: "echo bagimlilik-yok"
+    startCommand: node server.js
+    healthCheckPath: /manifest.webmanifest
+    envVars:
+      - key: TRUST_PROXY
+        value: "1"
+      - key: YOYO_DEMO
+        value: "1"
+      - key: YOYO_ADMIN_PIN
+        sync: false
