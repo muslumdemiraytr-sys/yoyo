@@ -1,6 +1,6 @@
 /* YOYO – istemci uygulaması (ofis / yüklemeci / forklift) */
 'use strict';
-const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan } = YE;
+const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, ssccText } = YE;
 const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır'];
 const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6 };
 const ROLE = { ofis: 'Ofis', yuklemeci: 'Yüklemeci', forklift: 'Forklift Operatörü' };
@@ -266,8 +266,8 @@ function vOffice() {
       <div class="grid g3"><div><label>Sipariş no</label><input value="${esc(o.no)}" oninput="ui.draft.orders[${i}].no=this.value" placeholder="SIP-2001"></div>
       <div><label>Müşteri</label><input value="${esc(o.customer)}" oninput="ui.draft.orders[${i}].customer=this.value"></div>
       <div style="display:flex;align-items:flex-end;justify-content:flex-end">${d.orders.length > 1 ? `<button class="btn sm" onclick="ui.draft.orders.splice(${i},1);render()">Siparişi kaldır</button>` : ''}</div></div>
-      ${o.lines.map((l, j) => `<div class="line"><select onchange="ui.draft.orders[${i}].lines[${j}].pid=this.value" aria-label="Ürün">${st.products.map(p => `<option value="${p.id}" ${l.pid === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.l}×${p.w}×${p.h} cm · ${p.kg} kg${p.adr ? ' · ADR' : ''}${p.fragile ? ' · kırılgan' : ''}</option>`).join('')}</select>
-        <input type="number" min="1" value="${l.qty}" oninput="ui.draft.orders[${i}].lines[${j}].qty=+this.value" aria-label="Adet">
+      ${o.lines.map((l, j) => `<div class="line"><select ${l.ssccs ? 'disabled' : ''} onchange="ui.draft.orders[${i}].lines[${j}].pid=this.value" aria-label="Ürün">${st.products.map(p => `<option value="${p.id}" ${l.pid === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.l}×${p.w}×${p.h} cm · ${p.kg} kg${p.adr ? ' · ADR' : ''}${p.fragile ? ' · kırılgan' : ''}</option>`).join('')}</select>
+        <input type="number" min="1" value="${l.qty}" ${l.ssccs ? `disabled title="${l.ssccs.length} SSCC dosyadan geldi"` : ''} oninput="ui.draft.orders[${i}].lines[${j}].qty=+this.value" aria-label="Adet">
         <button class="btn sm" onclick="const L=ui.draft.orders[${i}].lines;L.splice(${j},1);if(!L.length)L.push({pid:st.products[0].id,qty:1});render()" aria-label="Satırı sil">✕</button></div>`).join('')}
       <button class="btn sm ghost" style="margin-top:8px" onclick="ui.draft.orders[${i}].lines.push({pid:st.products[0].id,qty:1});render()">+ Ürün satırı</button>
     </div>`).join('')}
@@ -299,6 +299,8 @@ function vOffice() {
     </div></form>
   </div>
 
+  ${gs1Card()}
+
   <div class="card">
     <div class="card-h"><h2>Personel ve Erişim</h2></div>
     <div class="tbl"><table><thead><tr><th>Ad</th><th>Rol</th><th>Durum</th><th></th></tr></thead><tbody>
@@ -318,6 +320,25 @@ function vOffice() {
     <p class="muted" style="margin-top:0">Kayıtlar ve fotoğraf kanıtları sunucunun kalıcı deposunda (bulutta PostgreSQL, yerel kurulumda <code>data</code> klasörü) tutulur. İstediğiniz an tüm kayıtların bir kopyasını indirebilirsiniz.</p>
     <a class="btn" href="/api/export" download>Kayıtları dışa aktar (JSON)</a>
   </div>`;
+}
+function gs1Card() {
+  const g = st.gs1 || {}, on = !!g.prefix;
+  const ex = p => { if (!/^\d{7,10}$/.test(p)) return ''; const d = (g.ext || '0') + p + String(g.next || 1).padStart(16 - p.length, '0'); return ssccText(d + gs1Check(d)); };
+  return `<div class="card"><div class="card-h"><h2>GS1 · SSCC Palet Etiketleri</h2>${on ? '<span class="badge b-SEVK">Açık</span>' : '<span class="badge b-off">Kapalı · iç barkod</span>'}</div>
+    <p class="muted" style="margin-top:0">GS1 firma önekinizi girdiğinizde yeni atanan her palete uluslararası geçerli bir <b>SSCC</b> numarası verilir ve etiketler <b>GS1-128</b> olarak basılır. Önek, GS1 Türkiye üyeliğiyle verilir (Türkiye için 868 / 869 ile başlar). Önek yoksa boş bırakın; sistem iç barkodlarla çalışır.
+    Sipariş dosyasında <b>SSCC</b> sütunu varsa (depo yönetim sisteminin bastığı etiketler) o numaralar kullanılır.</p>
+    <form class="grid g4" onsubmit="event.preventDefault();saveGs1(this)">
+      <div><label>GS1 firma öneki (7–10 hane)</label><input name="prefix" inputmode="numeric" value="${esc(g.prefix || '')}" placeholder="ör. 8691234" oninput="this.form.querySelector('[data-ex]').textContent=this.value?(ssccExample(this.value.trim())||'—'):'—'"></div>
+      <div><label>Uzantı hanesi</label><select name="ext">${[...'0123456789'].map(d => `<option ${String(g.ext || '0') === d ? 'selected' : ''}>${d}</option>`).join('')}</select></div>
+      <div><label>Sıradaki SSCC örneği</label><div class="mono" style="padding:12px 0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-ex>${on ? ex(g.prefix) : '—'}</div></div>
+      <div style="display:flex;align-items:flex-end"><button class="btn" style="width:100%">Kaydet</button></div>
+    </form></div>`;
+}
+function ssccExample(p) { const g = st.gs1 || {}; if (!/^\d{7,10}$/.test(p)) return ''; const d = (g.ext || '0') + p + String(g.next || 1).padStart(16 - p.length, '0'); return ssccText(d + gs1Check(d)); }
+async function saveGs1(f) {
+  const prefix = f.prefix.value.trim();
+  if (prefix && !confirm(`GS1 firma öneki ${prefix} olarak kaydedilsin mi? Bundan sonra atanan paletlere bu önekle SSCC verilecek. Önekin GS1 Türkiye'de firmanıza kayıtlı olduğundan emin olun.`)) return;
+  try { const r = await api('POST', '/api/settings/gs1', { prefix, ext: f.ext.value }); if (r.errors) return toast(r.errors.join(' ')); toast(prefix ? 'GS1 ayarı kaydedildi. Yeni araçlarda SSCC kullanılacak.' : 'GS1 kapatıldı; iç barkodlar kullanılacak.'); await refresh(); } catch (e) {}
 }
 async function previewDraft() {
   try { const r = await api('POST', '/api/preview', ui.draft); ui.preview = { plan: r.plan, vtype: ui.draft.vtype }; ui.draftErr = null; render(); } catch (e) {}
@@ -372,11 +393,16 @@ function detail(id) {
     <button class="btn" onclick="delShipment(${J(s.id)},${J(s.plate)})">Kaydı sil</button>
     <button class="btn primary" onclick="printLabels(${J(s.id)})">Barkod etiketlerini yazdır</button></div>`);
 }
+// SSCC'li birimlerde GS1-128 (AI 00) etiketi, diğerlerinde iç kod (Code 128) basılır
 function printLabels(id) {
   const s = byId(id), a = $('#printArea');
   a.innerHTML = s.units.map((u, i) => { const p = prod(u.pid), o = s.orders.find(o => o.no === u.order) || {};
-    return `<div class="label"><b>${esc(p.name)}</b> ${p.adr ? '[ADR ' + esc(p.adr) + ']' : ''} ${p.fragile ? '[KIRILGAN]' : ''}<br>${esc(u.order)} · ${esc(o.customer)}<br>Araç: ${esc(s.plate)} · ${p.kg} kg · ${p.l}×${p.w}×${p.h} cm<svg id="bc${i}"></svg><div style="text-align:center;font:bold 14px monospace">${esc(u.code)}</div></div>`; }).join('');
-  if (window.JsBarcode) s.units.forEach((u, i) => { try { JsBarcode('#bc' + i, u.code, { format: 'CODE128', displayValue: false, height: 60, margin: 0 }); } catch (e) {} });
+    return `<div class="label${u.sscc ? ' gs1' : ''}"><b>${esc(p.name)}</b> ${p.adr ? '[ADR ' + esc(p.adr) + ']' : ''} ${p.fragile ? '[KIRILGAN]' : ''}<br>${esc(u.order)} · ${esc(o.customer)}<br>Araç: ${esc(s.plate)} · ${p.kg} kg · ${p.l}×${p.w}×${p.h} cm · ${esc(u.code)}
+      ${u.sscc ? `<div class="lbl-k">SSCC</div><div class="lbl-v">${esc(u.sscc)}</div>` : ''}<svg id="bc${i}"></svg><div style="text-align:center;font:bold 14px monospace">${esc(u.sscc ? ssccText(u.sscc) : u.code)}</div></div>`; }).join('');
+  if (window.JsBarcode) s.units.forEach((u, i) => { try {
+    if (u.sscc) JsBarcode('#bc' + i, '00' + u.sscc, { format: 'CODE128', ean128: true, displayValue: false, height: 60, margin: 0 });
+    else JsBarcode('#bc' + i, u.code, { format: 'CODE128', displayValue: false, height: 60, margin: 0 });
+  } catch (e) {} });
   else toast('Barkod çizimi için internet gerekli; etiketlerde yalnızca kod yazısı basılacak.');
   document.body.classList.add('print-labels'); setTimeout(() => { window.print(); document.body.classList.remove('print-labels'); }, 150);
 }
@@ -395,9 +421,9 @@ function loaderFlow(s) {
     const sc = s.units.filter(u => u.scanned).length, next = s.units.find(u => !u.scanned);
     body = `<h3>1 · Hazırlık alanı barkod doğrulama</h3><p class="muted" style="margin-top:4px">Hazırlık alanındaki tüm yüklerin barkodunu okutun. Tüm ürünler doğrulanmadan yükleme başlatılamaz.</p>
     ${flashHTML(s)}${s.status === 'ATANDI' ? scanForm('prepScan') : ''}
-    <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b>${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.code)})">Demo: sıradaki barkodu okut</button>` : ''}</div>${bar(sc, n, sc === n)}
+    <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b>${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.sscc ? '(00)' + next.sscc : next.code)})">Demo: sıradaki barkodu okut</button>` : ''}</div>${bar(sc, n, sc === n)}
     ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no); return `<div class="sub" style="margin-top:12px"><b>${esc(o.no)}</b> · ${esc(o.customer)} <small>(${us.filter(u => u.scanned).length}/${us.length})</small>
-      <div class="units">${us.map(u => `<span class="u ${u.scanned ? 'on' : ''}" title="${esc(prod(u.pid).name)}">${u.scanned ? '✓ ' : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
+      <div class="units">${us.map(u => `<span class="u ${u.scanned ? 'on' : ''}" title="${esc(prod(u.pid).name)}${u.sscc ? ' · SSCC ' + esc(u.sscc) : ''}">${u.scanned ? '✓ ' : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
     <button class="btn accent lg" style="margin-top:16px" ${s.status === 'HAZIR' ? '' : 'disabled'} onclick="act(${J(s.id)},'start')">✓ Yükler Burada · yükleme planını başlat</button>`;
   } else if (s.status === 'YUKLENIYOR') {
     const ld = s.units.filter(u => u.loaded).length, pp = pendingPhoto(s), done = s.step >= s.plan.seq.length;
@@ -440,7 +466,7 @@ function vForklift() {
   if (pp) main = photoPrompt(s, pp);
   else if (!cur) main = `<div class="flash ok">✓ Tüm yükler plana uygun yerleştirildi. Yüklemeci görevi kapatıp aracı kantara gönderecek.</div>`;
   else main = `<small class="muted">Sıradaki yük · ${s.step + 1} / ${n}</small>
-    <div class="big-code">${esc(cur.code)}</div>
+    <div class="big-code">${esc(cur.code)}</div>${(u => u && u.sscc ? `<small class="muted">SSCC ${esc(ssccText(u.sscc))}</small>` : '')(s.units.find(u => u.code === cur.code))}
     <div style="margin-top:4px"><b>${esc(cur.name)}</b> · ${esc(cur.order)} · ${fmt(cur.kg)} kg ${tags(prod(cur.pid))}</div>
     <div class="instr"><div><small>Sıra (kabinden)</small><b>${cur.row}</b></div><div><small>Konum</small><b>${cur.side}</b></div><div><small>Kat</small><b>${cur.layer === 1 ? 'Taban' : cur.layer + '. kat'}</b></div><div><small>Yön</small><b style="font-size:15px">${cur.orient}</b></div></div>
     ${cur.layer > 1 ? `<div class="note w">Bu yük, aynı konumdaki ${cur.layer - 1}. kattaki yükün üzerine konacak.</div>` : ''}

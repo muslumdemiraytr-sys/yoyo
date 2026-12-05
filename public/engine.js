@@ -16,6 +16,22 @@
   const fmt = n => Number(n || 0).toLocaleString('tr-TR', { maximumFractionDigits: 1 });
   const pct = n => '%' + fmt(n * 100);
 
+  /* ---- GS1 / SSCC ----
+     SSCC: 18 hane = uzantı hanesi (1) + GS1 firma öneki (7–10) + seri (kalan) + kontrol hanesi (1) */
+  const gs1Check = d => { let t = 0; for (let i = 0; i < d.length; i++) t += +d[d.length - 1 - i] * (i % 2 ? 1 : 3); return (10 - t % 10) % 10; };
+  const isSSCC = c => /^\d{18}$/.test(c) && gs1Check(c.slice(0, 17)) === +c[17];
+  // Okutulan değeri çözer: GS1-128 / GS1 DataMatrix içindeki (00) SSCC'yi ayıklar; değilse kodu olduğu gibi (büyük harf) döner.
+  // Kabul edilen biçimler: "(00)086912345600000018", "00086912345600000018", "]C100086…", "086912345600000018", ardından gelen başka AI'lar
+  function scanKey(raw) {
+    const s = String(raw == null ? '' : raw).trim().replace(/^\][A-Za-z]\d/, '');
+    const c = s.replace(/[()\s\u001d]/g, '');
+    const m = /^00(\d{18})/.exec(c);
+    if (m && isSSCC(m[1])) return m[1];
+    if (/^\d{18}$/.test(c) && isSSCC(c)) return c;
+    return norm(s);
+  }
+  const ssccText = c => c ? `(00) ${c[0]} ${c.slice(1, 17)} ${c[17]}` : '';
+
   function pendingPhoto(s) {
     if (!s.plan) return null;
     const n = s.plan.seq.length;
@@ -94,6 +110,6 @@
     };
   }
 
-  const E = { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan };
+  const E = { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText };
   if (typeof module !== 'undefined' && module.exports) module.exports = E; else root.YE = E;
 })(this);

@@ -25,7 +25,8 @@ const ORDER_COLS = {
   customer: ['musteri', 'musteriadi', 'cari', 'cariadi', 'cariunvan', 'alici', 'unvan'],
   sku: PRODUCT_COLS.sku,
   name: PRODUCT_COLS.name,
-  qty: ['adet', 'miktar', 'qty', 'paletadedi', 'palet', 'kap', 'kapadedi']
+  qty: ['adet', 'miktar', 'qty', 'paletadedi', 'palet', 'kap', 'kapadedi'],
+  sscc: ['sscc', 'ssccno', 'ssccnumarasi', 'paletno', 'paletnumarasi', 'paletbarkodu', 'nakliyekabino']
 };
 
 /* ---------- yardımcılar ---------- */
@@ -109,10 +110,11 @@ function templateProducts() {
 function templateOrders() {
   const p = st.products.slice(0, 2);
   downloadCSV('yoyo-siparis-sablonu.csv', [
-    ['Sipariş No', 'Müşteri', 'Stok Kodu', 'Ürün Adı', 'Adet'],
-    ['SIP-2001', 'Örnek Müşteri A.Ş.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 4],
-    ['SIP-2001', 'Örnek Müşteri A.Ş.', p[1] ? p[1].sku || '' : '', p[1] ? p[1].name : 'Ürün adı', 2],
-    ['SIP-2002', 'Diğer Müşteri Ltd.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 6]
+    ['Sipariş No', 'Müşteri', 'Stok Kodu', 'Ürün Adı', 'Adet', 'SSCC'],
+    ['SIP-2001', 'Örnek Müşteri A.Ş.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 4, ''],
+    ['SIP-2001', 'Örnek Müşteri A.Ş.', p[1] ? p[1].sku || '' : '', p[1] ? p[1].name : 'Ürün adı', 2, ''],
+    ['SIP-2002', 'Diğer Müşteri Ltd.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 6, ''],
+    ['# SSCC sütunu isteğe bağlıdır: depo sisteminiz palet etiketi bastıysa her paleti ayrı satıra yazın (Adet 1) ve 18 haneli SSCC numarasını girin.']
   ]);
 }
 
@@ -127,7 +129,7 @@ function importProductsUI() {
       ${errBox([`Bulunamayan sütunlar: ${missing.map(f => ({ name: 'Ürün Adı', l: 'Boy', w: 'En', h: 'Yükseklik', kg: 'Ağırlık' }[f])).join(', ')}.`, 'İlk satırda sütun başlıkları olmalı. Şablonu indirip ona göre doldurabilirsiniz.'])}
       <button class="btn" onclick="templateProducts()">Şablonu indir</button>`);
     const g = (r, f) => h.map[f] == null ? '' : r[h.map[f]];
-    const data = rows.slice(h.idx + 1).map((r, i) => ({ r, row: h.idx + i + 2 })).filter(x => x.r.some(c => cellStr(c)))
+    const data = rows.slice(h.idx + 1).map((r, i) => ({ r, row: h.idx + i + 2 })).filter(x => x.r.some(c => cellStr(c)) && !cellStr(x.r[0]).startsWith('#'))
       .map(({ r, row }) => ({ row, sku: cellStr(g(r, 'sku')), name: cellStr(g(r, 'name')), l: num(g(r, 'l')), w: num(g(r, 'w')), h: num(g(r, 'h')), kg: num(g(r, 'kg')),
         stack: bool(g(r, 'stack'), true), fragile: bool(g(r, 'fragile'), false), adr: cellStr(g(r, 'adr')) }));
     if (!data.length) return toast('Dosyada ürün satırı yok.');
@@ -161,7 +163,7 @@ function importOrdersUI() {
     const missing = [];
     if (h.map.no == null) missing.push('Sipariş No');
     if (h.map.sku == null && h.map.name == null) missing.push('Stok Kodu veya Ürün Adı');
-    if (h.map.qty == null) missing.push('Adet');
+    if (h.map.qty == null && h.map.sscc == null) missing.push('Adet');
     if (h.idx < 0 || missing.length) return openModal(`<div class="card-h"><h2>Sipariş dosyası okunamadı</h2><button class="btn" onclick="closeModal()">Kapat</button></div>
       ${errBox([`Bulunamayan sütunlar: ${missing.join(', ')}.`, 'İlk satırda sütun başlıkları olmalı. Şablonu indirip ona göre doldurabilirsiniz.'])}
       <button class="btn" onclick="templateOrders()">Şablonu indir</button>`);
@@ -169,17 +171,27 @@ function importOrdersUI() {
     const bySku = new Map(st.products.filter(p => p.sku).map(p => [p.sku.toUpperCase(), p]));
     const byName = new Map(st.products.map(p => [p.name.toLocaleUpperCase('tr-TR').replace(/\s+/g, ' '), p]));
     const used = new Set(st.shipments.flatMap(s => s.orders.map(o => o.no)));
+    const usedS = new Set(st.shipments.flatMap(s => s.units.map(u => u.sscc)).filter(Boolean)), seenS = new Set();
     const errors = [], orders = new Map();
     rows.slice(h.idx + 1).forEach((r, i) => {
-      if (!r.some(c => cellStr(c))) return;
-      const line = `Satır ${h.idx + i + 2}`, no = norm(cellStr(g(r, 'no'))), sku = cellStr(g(r, 'sku')).toUpperCase(), name = cellStr(g(r, 'name')), qty = num(g(r, 'qty'));
+      if (!r.some(c => cellStr(c)) || cellStr(r[0]).startsWith('#')) return; // boş ve açıklama (#) satırları atlanır
+      const line = `Satır ${h.idx + i + 2}`, no = norm(cellStr(g(r, 'no'))), sku = cellStr(g(r, 'sku')).toUpperCase(), name = cellStr(g(r, 'name'));
+      const rawS = cellStr(g(r, 'sscc')), sscc = rawS ? YE.scanKey(rawS) : '';
+      const qty = sscc && !cellStr(g(r, 'qty')) ? 1 : num(g(r, 'qty'));
       if (!no) return errors.push(`${line}: sipariş numarası boş.`);
       const p = (sku && bySku.get(sku)) || (name && byName.get(name.toLocaleUpperCase('tr-TR').replace(/\s+/g, ' ')));
       if (!p) return errors.push(`${line}: ürün bulunamadı (${sku || name || 'boş'}). Önce ürün kartını ekleyin.`);
       if (!(Number.isInteger(qty) && qty >= 1 && qty <= 500)) return errors.push(`${line}: adet 1–500 arasında tam sayı olmalı.`);
+      if (rawS) {
+        if (!isSSCC(sscc)) return errors.push(`${line}: ${rawS} geçerli bir SSCC değil (18 hane, kontrol hanesi tutmalı).`);
+        if (qty !== 1) return errors.push(`${line}: SSCC'li satırda adet 1 olmalı (her palet ayrı satır).`);
+        if (seenS.has(sscc)) return errors.push(`${line}: ${sscc} dosyada tekrar ediyor.`);
+        if (usedS.has(sscc)) return errors.push(`${line}: ${sscc} başka bir araçta kayıtlı.`);
+        seenS.add(sscc);
+      }
       if (!orders.has(no)) orders.set(no, { no, customer: cellStr(g(r, 'customer')), lines: [] });
-      const o = orders.get(no), ex = o.lines.find(l => l.pid === p.id);
-      if (ex) ex.qty += qty; else o.lines.push({ pid: p.id, qty });
+      const o = orders.get(no), ex = o.lines.find(l => l.pid === p.id && !!l.ssccs === !!sscc);
+      if (ex) { ex.qty += qty; if (sscc) ex.ssccs.push(sscc); } else o.lines.push(sscc ? { pid: p.id, qty, ssccs: [sscc] } : { pid: p.id, qty });
       if (!o.customer) o.customer = cellStr(g(r, 'customer'));
     });
     const list = [...orders.values()];
@@ -191,7 +203,7 @@ function importOrdersUI() {
       <p class="muted" style="margin-top:0"><b>${esc(file.name)}</b> · ${list.length} sipariş · ${units} birim · ${fmt(kg)} kg</p>
       ${errors.length ? errBox(errors.slice(0, 50).concat(errors.length > 50 ? [`… ve ${errors.length - 50} hata daha`] : [])) : ''}
       <div class="tbl" style="max-height:320px;overflow:auto"><table><thead><tr><th>Sipariş</th><th>Müşteri</th><th>Ürünler</th></tr></thead><tbody>
-      ${list.map(o => `<tr><td><b>${esc(o.no)}</b></td><td>${esc(o.customer) || '<span class="muted">—</span>'}</td><td>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join('<br>')}</td></tr>`).join('')}
+      ${list.map(o => `<tr><td><b>${esc(o.no)}</b></td><td>${esc(o.customer) || '<span class="muted">—</span>'}</td><td>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}${l.ssccs ? ` <span class="tag t-st">${l.ssccs.length} SSCC</span>` : ''}`).join('<br>')}</td></tr>`).join('')}
       </tbody></table></div>
       <div class="row" style="justify-content:flex-end;margin-top:12px">
       ${errors.length ? '<span class="muted">Hataları düzeltip dosyayı yeniden yükleyin.</span>' : `<button class="btn primary" onclick="applyOrders()">${list.length} siparişi forma aktar</button>`}</div>`);
