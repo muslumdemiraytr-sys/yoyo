@@ -26,8 +26,21 @@ const ORDER_COLS = {
   sku: PRODUCT_COLS.sku,
   name: PRODUCT_COLS.name,
   qty: ['adet', 'miktar', 'qty', 'paletadedi', 'palet', 'kap', 'kapadedi'],
-  sscc: ['sscc', 'ssccno', 'ssccnumarasi', 'paletno', 'paletnumarasi', 'paletbarkodu', 'nakliyekabino']
+  sscc: ['sscc', 'ssccno', 'ssccnumarasi', 'paletno', 'paletnumarasi', 'paletbarkodu', 'nakliyekabino'],
+  po: ['po', 'pono', 'musteripo', 'musterisiparisno', 'musterisiparis', 'musterireferansi', 'musterirefno', 'purchaseorder'],
+  waybill: ['irsaliye', 'irsaliyeno', 'eirsaliye', 'eirsaliyeno', 'sevkirsaliyesi', 'sevkirsaliyesino'],
+  address: ['adres', 'teslimatadresi', 'teslimadresi', 'sevkadresi', 'shipto'],
+  deliveryDate: ['teslimtarihi', 'teslimattarihi', 'istenenteslimtarihi', 'termin', 'termintarihi']
 };
+// Excel tarih seri no, Date nesnesi, gg.aa.yyyy veya yyyy-aa-gg → yyyy-aa-gg
+function isoDate(v) {
+  if (v instanceof Date && !isNaN(v)) return v.toLocaleDateString('sv-SE');
+  if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
+  const s = cellStr(v); let m;
+  if ((m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(s))) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return s ? null : '';
+}
 
 /* ---------- yardımcılar ---------- */
 const hkey = s => String(s ?? '').toLocaleLowerCase('tr-TR')
@@ -110,10 +123,11 @@ function templateProducts() {
 function templateOrders() {
   const p = st.products.slice(0, 2);
   downloadCSV('yoyo-siparis-sablonu.csv', [
-    ['Sipariş No', 'Müşteri', 'Stok Kodu', 'Ürün Adı', 'Adet', 'SSCC'],
-    ['SIP-2001', 'Örnek Müşteri A.Ş.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 4, ''],
-    ['SIP-2001', 'Örnek Müşteri A.Ş.', p[1] ? p[1].sku || '' : '', p[1] ? p[1].name : 'Ürün adı', 2, ''],
-    ['SIP-2002', 'Diğer Müşteri Ltd.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 6, ''],
+    ['Sipariş No', 'Müşteri', 'Stok Kodu', 'Ürün Adı', 'Adet', 'SSCC', 'Müşteri PO', 'İrsaliye No', 'Teslimat Adresi', 'Teslim Tarihi'],
+    ['SIP-2001', 'Örnek Müşteri A.Ş.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 4, '', 'PO-7781', '', 'Atatürk Cad. No:1 Bornova / İzmir', '15.12.2026'],
+    ['SIP-2001', 'Örnek Müşteri A.Ş.', p[1] ? p[1].sku || '' : '', p[1] ? p[1].name : 'Ürün adı', 2, '', '', '', '', ''],
+    ['SIP-2002', 'Diğer Müşteri Ltd.', p[0] ? p[0].sku || '' : '', p[0] ? p[0].name : 'Ürün adı', 6, '', '', '', '', ''],
+    ['# Müşteri PO, İrsaliye No, Teslimat Adresi ve Teslim Tarihi isteğe bağlıdır; siparişin ilk satırına yazmanız yeterli.'],
     ['# SSCC sütunu isteğe bağlıdır: depo sisteminiz palet etiketi bastıysa her paleti ayrı satıra yazın (Adet 1) ve 18 haneli SSCC numarasını girin.']
   ]);
 }
@@ -189,8 +203,12 @@ function importOrdersUI() {
         if (usedS.has(sscc)) return errors.push(`${line}: ${sscc} başka bir araçta kayıtlı.`);
         seenS.add(sscc);
       }
+      const dd = isoDate(g(r, 'deliveryDate'));
+      if (dd === null) return errors.push(`${line}: teslim tarihi okunamadı (gg.aa.yyyy yazın).`);
       if (!orders.has(no)) orders.set(no, { no, customer: cellStr(g(r, 'customer')), lines: [] });
-      const o = orders.get(no), ex = o.lines.find(l => l.pid === p.id && !!l.ssccs === !!sscc);
+      const o = orders.get(no);
+      for (const [k, v] of [['po', cellStr(g(r, 'po'))], ['waybill', cellStr(g(r, 'waybill'))], ['address', cellStr(g(r, 'address'))], ['deliveryDate', dd]]) if (v && !o[k]) o[k] = v;
+      const ex = o.lines.find(l => l.pid === p.id && !!l.ssccs === !!sscc);
       if (ex) { ex.qty += qty; if (sscc) ex.ssccs.push(sscc); } else o.lines.push(sscc ? { pid: p.id, qty, ssccs: [sscc] } : { pid: p.id, qty });
       if (!o.customer) o.customer = cellStr(g(r, 'customer'));
     });
@@ -239,7 +257,8 @@ async function exportExcel() {
   } catch (e) { toast(e.message.replace('okuyucu', 'yazıcısı')); return; }
   const O = location.origin, all = st.shipments, P = id => st.products.find(p => p.id === id) || {};
   const issueRows = [], photoRows = [], logRows = [], unitRows = [];
-  const ship = [['Rapor no', 'Plaka', 'Araç tipi', 'Yüklemeci', 'Siparişler', 'Müşteriler', 'Durum', 'Birim', 'Çıkarılan birim', 'Yük (kg)', 'Dara (kg)', 'Beklenen brüt (kg)', 'Kantar (kg)', 'Sapma (%)', 'Kantar notu', 'Planlanan mühür', 'Takılan mühür', 'Mühür uyumu', 'Taban doluluğu (%)', 'Hacim doluluğu (%)', 'Atama', 'Doğrulama tamam', 'Yükleme başladı', 'Yükleme bitti', 'Tartım', 'Sevk', 'Yükleme süresi (dk)', 'Toplam süre (dk)', 'Engellenen hata', 'Açık sorun', 'Fotoğraf']];
+  const ship = [['Rapor no', 'Plaka', 'Araç tipi', 'Yüklemeci', 'Siparişler', 'Müşteriler', 'Durum', 'Birim', 'Çıkarılan birim', 'Yük (kg)', 'Dara (kg)', 'Beklenen brüt (kg)', 'Kantar (kg)', 'Sapma (%)', 'Kantar notu', 'Planlanan mühür', 'Takılan mühür', 'Mühür uyumu', 'Taban doluluğu (%)', 'Hacim doluluğu (%)', 'Atama', 'Doğrulama tamam', 'Yükleme başladı', 'Yükleme bitti', 'Tartım', 'Sevk', 'Yükleme süresi (dk)', 'Toplam süre (dk)', 'Engellenen hata', 'Açık sorun', 'Fotoğraf', ...YE.INFO_FIELDS.map(f => f.l)]];
+  const orderRows = [];
   for (const s of all) {
     const L = live(s), T = s.times || {}, cust = o => (s.orders.find(x => x.no === o) || {}).customer || '';
     const pos = new Map(((s.plan && s.plan.seq) || []).map(q => [q.code, q]));
@@ -261,10 +280,16 @@ async function exportExcel() {
       s.seal || '', s.sealCheck ? s.sealCheck.no : '', s.sealCheck ? (s.sealCheck.no === s.seal ? 'Uygun' : 'FARKLI') : '',
       s.plan ? xPct(s.plan.stats.floor) : '', s.plan ? xPct(s.plan.stats.volume) : '',
       XD(T.created), XD(T.prepDone), XD(T.loadStart), XD(T.loadDone), XD(T.weighed), XD(T.sealed),
-      mins(T.loadStart, T.loadDone) ?? '', mins(T.created, T.sealed) ?? '', s.errors || 0, openIssues(s).length, photos.length]);
+      mins(T.loadStart, T.loadDone) ?? '', mins(T.created, T.sealed) ?? '', s.errors || 0, openIssues(s).length, photos.length,
+      ...YE.INFO_FIELDS.map(f => { const v = (s.info || {})[f.k]; if (v == null) return '';
+        return f.t === 'bool' ? xYesNo(v) : f.t === 'sel' ? YE.SEL[f.k][v] || v : f.t === 'dt' ? XD(new Date(v).getTime()) : f.t === 'date' ? XD(new Date(v + 'T00:00').getTime()) : v; })]);
+    s.orders.forEach(o => { const us = s.units.filter(u => u.order === o.no);
+      orderRows.push([s.id, s.plate, o.no, o.customer, o.po || '', o.waybill || '', o.address || '', o.deliveryDate ? XD(new Date(o.deliveryDate + 'T00:00').getTime()) : '',
+        o.lines.map(l => `${l.qty} × ${P(l.pid).name || '?'}`).join('; '), us.filter(u => !u.removed).length, us.filter(u => u.removed).length]); });
   }
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, xSheet(ship), 'Sevkiyatlar');
+  XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Sipariş', 'Müşteri', 'Müşteri PO', 'İrsaliye no', 'Teslimat adresi', 'İstenen teslim', 'İçerik', 'Birim', 'Çıkarılan'], ...orderRows], [16, 12, 14, 26, 14, 18, 40, 12, 50, 8, 10]), 'Siparişler');
   XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Sipariş', 'Müşteri', 'Birim kodu', 'SSCC', 'Stok kodu', 'Ürün', 'Ağırlık (kg)', 'Sıra', 'Konum', 'Kat', 'Okutma', 'Yükleme', 'Durum', 'Çıkarılma nedeni'], ...unitRows]), 'Birimler');
   XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Birim', 'Sorun', 'Not', 'Bildiren', 'Bildirim zamanı', 'Karar', 'Karar veren', 'Karar zamanı', 'Karar notu'], ...issueRows]), 'Sorunlar');
   XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Fotoğraf', 'Zaman', 'Çeken', 'SHA-256', 'Adres'], ...photoRows], [16, 12, 34, 19, 18, 66, 60]), 'Fotoğraflar');

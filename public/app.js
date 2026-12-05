@@ -1,6 +1,6 @@
 /* YOYO – istemci uygulaması (ofis / yüklemeci / forklift) */
 'use strict';
-const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE } = YE;
+const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE, INFO_GROUPS, INFO_FIELDS, ORDER_FIELDS, SEL, cleanInfo, validateInfo } = YE;
 const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır'];
 const STEPIC = ['kamyon', 'barkod-okut', 'forklift', 'kantar', 'muhur', 'sevk-tamam'];
 const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6 };
@@ -351,7 +351,56 @@ function scanForm(fn) {
 }
 
 /* =================== OFİS =================== */
-const blankDraft = () => ({ plate: '', vtype: 'tir', loaderId: (st.users.find(u => u.role === 'yuklemeci' && u.active) || {}).id, seal: '', tare: '', orders: [{ no: '', customer: '', lines: [{ pid: st.products[0].id, qty: 1 }] }] });
+const blankDraft = () => ({ plate: '', vtype: 'tir', loaderId: (st.users.find(u => u.role === 'yuklemeci' && u.active) || {}).id, seal: '', tare: '', info: { priority: 'NORMAL', apptType: 'CANLI', loadSide: 'ARKA' }, orders: [{ no: '', customer: '', lines: [{ pid: st.products[0].id, qty: 1 }] }] });
+/* ---- araç ataması ek bilgileri (WMS alanları) ----
+   path: bilgi nesnesinin JS yolu (ör. 'ui.draft.info'); rr: seçim/kutucuk değişince çağrılan yeniden çizim */
+const todayTR = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
+const draftAdr = orders => (orders || []).some(o => (o.lines || []).some(l => prod(l.pid).adr));
+function infoInput(f, v, path, rr) {
+  const set = `${path}[${J(f.k)}]`;
+  if (f.t === 'bool') return `<label class="row chk"><input type="checkbox" ${v ? 'checked' : ''} onchange="${set}=this.checked;${rr}"> ${esc(f.l)}</label>`;
+  const lab = `<label>${esc(f.l)}${f.priv ? ' <span class="tag t-st" title="Yalnızca ofis görür (KVKK)">gizli</span>' : ''}</label>`;
+  if (f.t === 'sel') return lab + `<select onchange="${set}=this.value;${rr}"><option value="">—</option>${Object.entries(SEL[f.k]).map(([k, n]) => `<option value="${esc(k)}" ${v === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+  if (f.t === 'area') return lab + `<textarea rows="2" maxlength="${f.max}" oninput="${set}=this.value">${esc(v)}</textarea>`;
+  const type = { num: 'number', dt: 'datetime-local', date: 'date', tel: 'tel' }[f.t] || 'text';
+  return lab + `<input type="${type}" ${f.t === 'num' ? 'step="0.1"' : `maxlength="${f.max || 40}"`} value="${esc(v)}" placeholder="${esc(f.ph || '')}" oninput="${set}=this.value">`;
+}
+function infoSections(info, path, rr, ctx) {
+  const ci = cleanInfo(info), chk = validateInfo(ci, Object.assign({ today: todayTR() }, ctx));
+  ui.open = ui.open || { rampa: true };
+  if (ctx.adr) ui.open.surucu = ui.open.surucu ?? true;
+  return Object.entries(INFO_GROUPS).map(([g, name]) => {
+    const fs = INFO_FIELDS.filter(f => f.g === g && (!f.when || f.when(ci))), n = fs.filter(f => ci[f.k] != null && ci[f.k] !== false).length;
+    const wide = f => f.t === 'area' || f.k === 'route' || f.t === 'bool';
+    return `<details class="isec" ${ui.open[g] ? 'open' : ''} ontoggle="ui.open[${J(g)}]=this.open">
+      <summary><b>${esc(name)}</b><span class="muted">${n ? `${n} alan dolu` : 'isteğe bağlı'}</span>${g === 'surucu' && ctx.adr ? '<span class="tag t-adr">ADR\'li yük</span>' : ''}</summary>
+      <div class="grid g4">${fs.map(f => `<div${wide(f) ? ' class="span2"' : ''}>${infoInput(f, info[f.k], path, rr)}</div>`).join('')}</div></details>`;
+  }).join('') + (chk.errors.length || chk.warnings.length ? `<div class="flash ${chk.errors.length ? 'err' : 'warn'}" style="margin-top:10px">${[...chk.errors, ...chk.warnings.map(w => '⚠ ' + w)].map(esc).join('<br>')}</div>` : '');
+}
+function orderInfoGrid(o, path) {
+  return `<div class="grid g4" style="margin-top:10px">${ORDER_FIELDS.map(f => `<div${f.k === 'address' ? ' class="span2"' : ''}><label>${esc(f.l)}</label><input type="${f.t === 'date' ? 'date' : 'text'}" maxlength="${f.max || 40}" value="${esc(o[f.k])}" oninput="${path}[${J(f.k)}]=this.value"></div>`).join('')}</div>`;
+}
+// Detay, rapor ve saha için okunur liste
+function infoRows(s, only) {
+  const i = s.info || {};
+  return INFO_FIELDS.filter(f => i[f.k] != null && i[f.k] !== '' && (!only || only(f))).map(f => {
+    let v = i[f.k];
+    if (f.t === 'bool') v = v ? 'Evet' : 'Hayır'; else if (f.t === 'sel') v = SEL[f.k][v] || v;
+    else if (f.t === 'dt') v = new Date(v).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+    else if (f.t === 'date') v = v.split('-').reverse().join('.');
+    else if (f.t === 'num' && /^temp/.test(f.k)) v = v + ' °C';
+    return [f.l.replace(/ \(.*\)$/, ''), String(v), f];
+  });
+}
+const kvList = rows => `<dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+const orderExtra = o => ORDER_FIELDS.filter(f => o[f.k]).map(f => `${f.l}: ${f.t === 'date' ? o[f.k].split('-').reverse().join('.') : o[f.k]}`);
+// Sahada yüklemeciye gösterilen araç / randevu özeti
+function fieldInfo(s) {
+  const rows = infoRows(s, f => f.field && f.k !== 'instructions'), ins = (s.info || {}).instructions;
+  if (!rows.length && !ins) return '';
+  return `${ins ? `<div class="flash warn" style="margin:12px 0 0;white-space:pre-line">📋 Yükleme talimatı: ${esc(ins)}</div>` : ''}
+  ${rows.length ? `<details class="isec" ${ui.open && ui.open.field === false ? '' : 'open'} ontoggle="(ui.open=ui.open||{}).field=this.open"><summary><b>Araç ve randevu bilgileri</b><span class="muted">${rows.length} bilgi</span></summary>${kvList(rows)}</details>` : ''}`;
+}
 function vOffice() {
   if (!ui.draft) ui.draft = blankDraft();
   const d = ui.draft, list = [...st.shipments].reverse(), loaders = st.users.filter(u => u.role === 'yuklemeci' && u.active);
@@ -376,12 +425,16 @@ function vOffice() {
       <div><label>Mühür numarası</label><input value="${esc(d.seal)}" oninput="ui.draft.seal=this.value" placeholder="MH-000000"></div>
       <div><label>Araç darası (kg)</label><input type="number" value="${esc(d.tare)}" oninput="ui.draft.tare=this.value" placeholder="${VT[d.vtype].tare}"></div>
     </div>
+    <h3 style="margin:18px 0 4px">Araç, sürücü ve belge bilgileri</h3>
+    <p class="muted" style="margin:0 0 10px">SAP EWM, Manhattan, Oracle WMS gibi depo yönetim sistemlerindeki taşıma birimi ve randevu alanları ile e-İrsaliye, CMR ve ADR gereklilikleri. Hepsi isteğe bağlıdır; doldurulanlar doğrulanır. <b>Gizli</b> işaretli alanları yalnızca ofis görür.</p>
+    ${infoSections(d.info || (d.info = {}), 'ui.draft.info', 'render()', { plate: d.plate, seal: d.seal, adr: draftAdr(d.orders) })}
     <h3 style="margin:18px 0 10px">Siparişler</h3>
     ${d.orders.map((o, i) => `<div class="order-box">
       <div class="grid g3"><div><label>Sipariş no</label><input value="${esc(o.no)}" oninput="ui.draft.orders[${i}].no=this.value" placeholder="SIP-2001"></div>
       <div><label>Müşteri</label><input value="${esc(o.customer)}" oninput="ui.draft.orders[${i}].customer=this.value"></div>
       <div style="display:flex;align-items:flex-end;justify-content:flex-end">${d.orders.length > 1 ? `<button class="btn sm" onclick="ui.draft.orders.splice(${i},1);render()">Siparişi kaldır</button>` : ''}</div></div>
-      ${o.lines.map((l, j) => `<div class="line"><select ${l.ssccs ? 'disabled' : ''} onchange="ui.draft.orders[${i}].lines[${j}].pid=this.value" aria-label="Ürün">${st.products.map(p => `<option value="${p.id}" ${l.pid === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.l}×${p.w}×${p.h} cm · ${p.kg} kg${p.adr ? ' · ADR' : ''}${p.fragile ? ' · kırılgan' : ''}</option>`).join('')}</select>
+      ${orderInfoGrid(o, `ui.draft.orders[${i}]`)}
+      ${o.lines.map((l, j) => `<div class="line"><select ${l.ssccs ? 'disabled' : ''} onchange="ui.draft.orders[${i}].lines[${j}].pid=this.value;render()" aria-label="Ürün">${st.products.map(p => `<option value="${p.id}" ${l.pid === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.l}×${p.w}×${p.h} cm · ${p.kg} kg${p.adr ? ' · ADR' : ''}${p.fragile ? ' · kırılgan' : ''}</option>`).join('')}</select>
         <input type="number" min="1" value="${l.qty}" ${l.ssccs ? `disabled title="${l.ssccs.length} SSCC dosyadan geldi"` : ''} oninput="ui.draft.orders[${i}].lines[${j}].qty=+this.value" aria-label="Adet">
         <button class="btn sm" onclick="const L=ui.draft.orders[${i}].lines;L.splice(${j},1);if(!L.length)L.push({pid:st.products[0].id,qty:1});render()" aria-label="Satırı sil">✕</button></div>`).join('')}
       <button class="btn sm ghost" style="margin-top:8px" onclick="ui.draft.orders[${i}].lines.push({pid:st.products[0].id,qty:1});render()">+ Ürün satırı</button>
@@ -490,9 +543,10 @@ function detail(id) {
   const p = s.plan || makePlan(s.units, st.products, s.vtype);
   openModal(`<div class="card-h"><div><h2>${esc(s.plate)} · ${VT[s.vtype].name}</h2><small>${esc(s.loader)} · Mühür ${esc(s.seal)} · Dara ${fmt(s.tare)} kg</small></div><div class="row">${badge(s.status)}<button class="btn" onclick="closeModal()">Kapat</button></div></div>
   ${stepper(s)}${issuePanel(s)}${officeTools(s)}
+  ${infoRows(s).length ? `<div class="sub" style="margin-bottom:14px"><h3 style="margin-top:0">Araç, sürücü ve belgeler</h3>${kvList(infoRows(s).map(([k, v, f]) => [k + (f.priv ? ' 🔒' : ''), v]))}</div>` : ''}
   <div class="grid g2">
     <div class="sub"><h3>Siparişler</h3>${s.orders.map(o => { const rm = s.units.filter(u => u.order === o.no && u.removed).length;
-      return `<p style="margin:8px 0 4px"><b>${esc(o.no)}</b> · ${esc(o.customer)}${['ATANDI', 'HAZIR'].includes(s.status) && s.orders.length > 1 ? ` <button class="btn sm ghost" onclick="dropOrder(${J(s.id)},${J(o.no)})">Siparişi araçtan çıkar</button>` : ''}</p><small>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join(' · ')}${rm ? ` · <b style="color:var(--err)">${rm} birim çıkarıldı</b>` : ''}</small>`; }).join('')}</div>
+      return `<p style="margin:8px 0 4px"><b>${esc(o.no)}</b> · ${esc(o.customer)}${['ATANDI', 'HAZIR'].includes(s.status) && s.orders.length > 1 ? ` <button class="btn sm ghost" onclick="dropOrder(${J(s.id)},${J(o.no)})">Siparişi araçtan çıkar</button>` : ''}</p><small>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join(' · ')}${rm ? ` · <b style="color:var(--err)">${rm} birim çıkarıldı</b>` : ''}${orderExtra(o).length ? '<br>' + orderExtra(o).map(esc).join(' · ') : ''}</small>`; }).join('')}</div>
     <div class="sub"><h3>Zaman çizelgesi</h3><table><tbody>
       <tr><td>Atama</td><td>${fdt(s.times.created)}</td></tr><tr><td>Doğrulama tamam</td><td>${fdt(s.times.prepDone)}</td></tr>
       <tr><td>Yükleme başladı</td><td>${fdt(s.times.loadStart)}</td></tr><tr><td>Yükleme bitti</td><td>${fdt(s.times.loadDone)}</td></tr>
@@ -538,21 +592,32 @@ function resetLoading(id, plate) {
   const reason = prompt(`${plate} için yükleme geri alınacak. Yerleştirilen yükler boşaltılmalı; fotoğraflar "geçersiz" olarak arşivlenir.\nGerekçe (ör. araç arızalandı, araç değişti):`, '');
   if (reason === null) return; if (!reason.trim()) return toast('Gerekçe zorunlu.'); officeAct(id, 'reset', { reason });
 }
-function editShipment(id) {
+function editShipment(id, keep) {
   const s = byId(id), loaders = st.users.filter(u => u.role === 'yuklemeci' && u.active);
+  if (!keep || !ui.tmp.ed || ui.tmp.ed.id !== id) ui.tmp.ed = { id, plate: s.plate, vtype: s.vtype, loaderId: s.loaderId, seal: s.seal, tare: s.tare,
+    info: JSON.parse(JSON.stringify(s.info || {})), orderInfo: Object.fromEntries(s.orders.map(o => [o.no, Object.fromEntries(ORDER_FIELDS.map(f => [f.k, o[f.k] || '']))])) };
+  const e = ui.tmp.ed, m = $('#modal'), top = m.scrollTop;
   openModal(`<div class="card-h"><h2>${esc(s.plate)} · düzenle</h2><button class="btn" onclick="detail(${J(id)})">Vazgeç</button></div>
-  <form class="grid g2" onsubmit="event.preventDefault();saveEdit(${J(id)},this)">
-    <div><label>Plaka</label><input name="plate" value="${esc(s.plate)}" required></div>
-    <div><label>Araç tipi</label><select name="vtype">${Object.entries(VT).map(([k, v]) => `<option value="${k}" ${s.vtype === k ? 'selected' : ''}>${v.name} · maks ${fmt(v.max)} kg</option>`).join('')}</select></div>
-    <div><label>Yüklemeci</label><select name="loaderId">${loaders.map(l => `<option value="${esc(l.id)}" ${s.loaderId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
-    <div><label>Mühür numarası</label><input name="seal" value="${esc(s.seal)}" required></div>
-    <div><label>Araç darası (kg)</label><input name="tare" type="number" value="${esc(s.tare)}"></div>
-    <div style="display:flex;align-items:flex-end"><button class="btn primary" style="width:100%">Kaydet</button></div>
+  <form onsubmit="event.preventDefault();saveEdit(${J(id)})">
+  <div class="grid g3">
+    <div><label>Plaka</label><input value="${esc(e.plate)}" oninput="ui.tmp.ed.plate=this.value" required></div>
+    <div><label>Araç tipi</label><select onchange="ui.tmp.ed.vtype=this.value">${Object.entries(VT).map(([k, v]) => `<option value="${k}" ${e.vtype === k ? 'selected' : ''}>${v.name} · maks ${fmt(v.max)} kg</option>`).join('')}</select></div>
+    <div><label>Yüklemeci</label><select onchange="ui.tmp.ed.loaderId=this.value">${loaders.map(l => `<option value="${esc(l.id)}" ${e.loaderId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
+    <div><label>Mühür numarası</label><input value="${esc(e.seal)}" oninput="ui.tmp.ed.seal=this.value" required></div>
+    <div><label>Araç darası (kg)</label><input type="number" value="${esc(e.tare)}" oninput="ui.tmp.ed.tare=this.value"></div>
+  </div>
+  <h3 style="margin:16px 0 8px">Araç, sürücü ve belge bilgileri</h3>
+  ${infoSections(e.info, 'ui.tmp.ed.info', `editShipment(${J(id)},true)`, { plate: e.plate !== s.plate ? e.plate : '', seal: e.seal, adr: draftAdr(s.orders) })}
+  <h3 style="margin:16px 0 8px">Sipariş bilgileri</h3>
+  ${s.orders.map(o => `<div class="order-box"><b>${esc(o.no)}</b> · ${esc(o.customer)}${orderInfoGrid(e.orderInfo[o.no], `ui.tmp.ed.orderInfo[${J(o.no)}]`)}</div>`).join('')}
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary">Kaydet</button></div>
   </form><p class="muted">Değişiklikler olay kaydına yazılır. Araç tipi küçülürse kapasite yeniden kontrol edilir.</p>`);
+  if (keep) m.scrollTop = top;
 }
-async function saveEdit(id, f) {
-  const r = await officeAct(id, 'edit', { plate: f.plate.value, vtype: f.vtype.value, loaderId: f.loaderId.value, seal: f.seal.value, tare: f.tare.value });
-  if (r && r.type === 'err') return; detail(id);
+async function saveEdit(id) {
+  const e = ui.tmp.ed; if (!e || e.id !== id) return;
+  const r = await officeAct(id, 'edit', { plate: e.plate, vtype: e.vtype, loaderId: e.loaderId, seal: e.seal, tare: e.tare, info: e.info, orderInfo: e.orderInfo });
+  if (r && r.type === 'err') return; ui.tmp.ed = null; detail(id);
 }
 // Saha: sorun bildir (code verilmezse birim seçtirilir)
 function reportIssue(id, code) {
@@ -650,15 +715,19 @@ ${final ? '' : '<div class="wm">TASLAK</div>'}
 
 <div class="g2"><div><h2>Araç</h2><table><tbody>
 ${row('Plaka', `<b>${esc(s.plate)}</b>`)}${row('Araç tipi', esc(VT[s.vtype].name))}${row('Yüklemeci', esc(s.loader))}
-${row('Mühür no (planlanan)', esc(s.seal))}${row('Dara', fmt(s.tare) + ' kg')}${row('Birim / yük', `${L.length} birim · ${fmt(totKg)} kg`)}</tbody></table></div>
+${row('Mühür no (planlanan)', esc(s.seal) + ((s.info || {}).seal2 ? ' · 2. mühür ' + esc(s.info.seal2) : ''))}${row('Dara', fmt(s.tare) + ' kg')}${row('Birim / yük', `${L.length} birim · ${fmt(totKg)} kg`)}</tbody></table></div>
 <div><h2>Zaman çizelgesi</h2><table><tbody>
 ${row('Atama', fdt(s.times.created))}${row('Doğrulama tamam', fdt(s.times.prepDone) + dk(s.times.created, s.times.prepDone))}
 ${row('Yükleme başladı', fdt(s.times.loadStart))}${row('Yükleme bitti', fdt(s.times.loadDone) + dk(s.times.loadStart, s.times.loadDone))}
 ${row('Tartım', fdt(s.times.weighed))}${row('Mühürlendi / sevk', fdt(s.times.sealed) + dk(s.times.created, s.times.sealed))}</tbody></table></div></div>
 
+${(() => { const r = infoRows(s, f => !f.priv && f.k !== 'seal2'); if (!r.length) return '';
+  const h = Math.ceil(r.length / 2), t = a => `<table><tbody>${a.map(([k, v]) => row(esc(k), esc(v))).join('')}</tbody></table>`;
+  return `<h2>Taşıma, sürücü ve belgeler</h2><div class="g2"><div>${t(r.slice(0, h))}</div><div>${t(r.slice(h))}</div></div>`; })()}
+
 <h2>Siparişler</h2><table><thead><tr><th>Sipariş</th><th>Müşteri</th><th>İçerik</th><th>Birim</th></tr></thead><tbody>
 ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no), r = us.filter(u => u.removed).length;
-  return `<tr><td><b>${esc(o.no)}</b></td><td>${esc(o.customer)}</td><td>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join('<br>')}</td><td>${us.length - r}${r ? ` <span class="bad">(${r} çıkarıldı)</span>` : ''}</td></tr>`; }).join('')}</tbody></table>
+  return `<tr><td><b>${esc(o.no)}</b>${orderExtra(o).length ? '<br><small>' + orderExtra(o).map(esc).join('<br>') + '</small>' : ''}</td><td>${esc(o.customer)}</td><td>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join('<br>')}</td><td>${us.length - r}${r ? ` <span class="bad">(${r} çıkarıldı)</span>` : ''}</td></tr>`; }).join('')}</tbody></table>
 
 <h2>Kantar ve mühür kontrolü</h2><table><tbody>
 ${row('Ölçülen ağırlık', s.weigh ? `<b>${fmt(s.weigh.kg)} kg</b> · ${fdt(s.weigh.t)} · ${esc(s.weigh.who)}` : '—')}
@@ -740,7 +809,7 @@ function loaderFlow(s) {
     <div class="grid g4"><div class="kpi"><small>Birim</small><b>${n}</b></div><div class="kpi"><small>Kantar</small><b>${fmt(s.weigh.kg)} kg</b></div><div class="kpi"><small>Mühür</small><b style="font-size:18px">${esc(s.sealCheck.no)}</b></div><div class="kpi"><small>Toplam süre</small><b>${mins(s.times.created, s.times.sealed) ?? '—'} dk</b></div></div>
     <div class="photos" style="margin-top:14px">${allPhotos(s).map(photoTile).join('')}</div>`;
   }
-  return `<div class="card"><div class="card-h"><div><h2>${esc(s.plate)}</h2><small>${VT[s.vtype].name} · ${s.orders.map(o => esc(o.no)).join(', ')}</small></div>${badge(s.status)}</div>${stepper(s)}${body}</div>`;
+  return `<div class="card"><div class="card-h"><div><h2>${esc(s.plate)}</h2><small>${VT[s.vtype].name} · ${s.orders.map(o => esc(o.no)).join(', ')}</small></div>${badge(s.status)}</div>${stepper(s)}${fieldInfo(s)}${body}</div>`;
 }
 function prepScan(code) { if (norm(code)) act(ui.shipSel, 'scan', { code }); }
 

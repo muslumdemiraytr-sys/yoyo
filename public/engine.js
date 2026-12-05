@@ -115,6 +115,173 @@
     };
   }
 
-  const E = { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE };
+  /* ---- Sevkiyat (araç ataması) ek bilgileri ----
+     WMS'lerdeki (SAP EWM taşıma birimi, Manhattan/Blue Yonder yük ve randevu, Oracle WMS load) ve
+     e-İrsaliye / CMR / ADR pratiğindeki alanlar. Hepsi isteğe bağlıdır; kurallar validateInfo'da.
+     g: bölüm · t: tür · priv: yalnızca ofis görür (KVKK / ticari) · field: sahada yüklemeciye gösterilir */
+  const INFO_GROUPS = {
+    arac: 'Araç ve taşıyıcı', surucu: 'Sürücü', rampa: 'Rampa ve randevu', yuk: 'Yükleme koşulları',
+    belge: 'Belgeler ve referanslar', varis: 'Varış ve rota', not: 'Notlar'
+  };
+  const SEL = {
+    mode: { FTL: 'Komple araç (FTL)', LTL: 'Parsiyel (LTL)', KONT: 'Konteyner', FRIGO: 'Frigorifik (soğuk zincir)', DAG: 'Dağıtım / milk-run' },
+    containerType: { '20DC': "20' Dry (20DC)", '40DC': "40' Dry (40DC)", '40HC': "40' High Cube (40HC)", '45HC': "45' High Cube", '20RF': "20' Reefer (20RF)", '40RF': "40' Reefer (40RH)", '20OT': "20' Open Top", '40OT': "40' Open Top", '40FR': "40' Flat Rack" },
+    apptType: { CANLI: 'Canlı yükleme (araç bekler)', BIRAK: 'Dorse bırak / al (drop)' },
+    driverSrc: { SRC4: 'SRC 4 (yurt içi eşya)', SRC3: 'SRC 3 (uluslararası eşya)', SRC5: 'SRC 5 (tehlikeli madde)' },
+    priority: { NORMAL: 'Normal', YUKSEK: 'Yüksek', ACIL: 'Acil' },
+    loadSide: { ARKA: 'Arkadan (rampa)', YAN: 'Yandan (tenteli)', UST: 'Üstten (vinç)' },
+    incoterm: { EXW: 'EXW', FCA: 'FCA', FAS: 'FAS', FOB: 'FOB', CFR: 'CFR', CIF: 'CIF', CPT: 'CPT', CIP: 'CIP', DAP: 'DAP', DPU: 'DPU', DDP: 'DDP' }
+  };
+  const INFO_FIELDS = [
+    { k: 'trailer', g: 'arac', l: 'Dorse / römork plakası', ph: '34 DRS 123', max: 15, field: true },
+    { k: 'foreignPlate', g: 'arac', l: 'Yabancı plakalı araç', t: 'bool' },
+    { k: 'plateCountry', g: 'arac', l: 'Plaka ülkesi', ph: 'DE, BG, IR…', max: 3, when: i => i.foreignPlate },
+    { k: 'mode', g: 'arac', l: 'Taşıma şekli', t: 'sel', field: true },
+    { k: 'carrier', g: 'arac', l: 'Taşıyıcı firma', ph: 'Örnek Lojistik A.Ş.', max: 80, field: true },
+    { k: 'carrierTaxNo', g: 'arac', l: 'Taşıyıcı VKN / TCKN', ph: '10 veya 11 hane', max: 11, priv: true },
+    { k: 'containerNo', g: 'arac', l: 'Konteyner no (ISO 6346)', ph: 'MSCU1234565', max: 13, when: i => i.mode === 'KONT', field: true },
+    { k: 'containerType', g: 'arac', l: 'Konteyner tipi', t: 'sel', when: i => i.mode === 'KONT', field: true },
+    { k: 'vehicleAdr', g: 'arac', l: 'Araç ADR uygunluk belgesi var', t: 'bool' },
+    { k: 'vehicleAdrExpiry', g: 'arac', l: 'Araç ADR belgesi geçerlilik', t: 'date', when: i => i.vehicleAdr },
+    { k: 'vehicleClean', g: 'arac', l: 'Araç temiz, kuru ve kokusuz (kontrol edildi)', t: 'bool', field: true },
+
+    { k: 'driverName', g: 'surucu', l: 'Sürücü adı soyadı', max: 60, field: true },
+    { k: 'driverPhone', g: 'surucu', l: 'Sürücü telefonu', ph: '05xx xxx xx xx', max: 20, t: 'tel', field: true },
+    { k: 'driverId', g: 'surucu', l: 'Sürücü TCKN (e-İrsaliye için)', ph: '11 hane', max: 11, priv: true },
+    { k: 'driverSrc', g: 'surucu', l: 'SRC belge türü', t: 'sel' },
+    { k: 'driverSrcExpiry', g: 'surucu', l: 'SRC belgesi geçerlilik', t: 'date', when: i => i.driverSrc },
+    { k: 'driverAdr', g: 'surucu', l: 'Sürücünün ADR eğitim belgesi var', t: 'bool' },
+    { k: 'driverAdrExpiry', g: 'surucu', l: 'ADR belgesi geçerlilik', t: 'date', when: i => i.driverAdr },
+
+    { k: 'dock', g: 'rampa', l: 'Rampa / kapı no', ph: 'R-04', max: 10, field: true },
+    { k: 'apptType', g: 'rampa', l: 'Randevu türü', t: 'sel', field: true },
+    { k: 'apptStart', g: 'rampa', l: 'Randevu başlangıcı', t: 'dt', field: true },
+    { k: 'apptEnd', g: 'rampa', l: 'Randevu bitişi', t: 'dt', field: true },
+    { k: 'plannedDeparture', g: 'rampa', l: 'Planlanan çıkış', t: 'dt', field: true },
+    { k: 'priority', g: 'rampa', l: 'Öncelik', t: 'sel', field: true },
+
+    { k: 'loadSide', g: 'yuk', l: 'Yükleme şekli', t: 'sel', field: true },
+    { k: 'tempControlled', g: 'yuk', l: 'Sıcaklık kontrollü yük', t: 'bool', field: true },
+    { k: 'tempMin', g: 'yuk', l: 'En düşük sıcaklık (°C)', t: 'num', when: i => i.tempControlled, field: true },
+    { k: 'tempMax', g: 'yuk', l: 'En yüksek sıcaklık (°C)', t: 'num', when: i => i.tempControlled, field: true },
+    { k: 'palletExchange', g: 'yuk', l: 'Palet takası yapılacak', t: 'bool', field: true },
+    { k: 'palletCount', g: 'yuk', l: 'Takas palet adedi', t: 'num', when: i => i.palletExchange, field: true },
+    { k: 'seal2', g: 'yuk', l: 'İkinci mühür no (varsa)', max: 30 },
+
+    { k: 'waybill', g: 'belge', l: 'Sevk irsaliyesi / e-İrsaliye no', ph: 'ABC2026000000001', max: 30 },
+    { k: 'loadRef', g: 'belge', l: 'Sefer / yükleme referansı', max: 30, field: true },
+    { k: 'bookingNo', g: 'belge', l: 'Booking / taşıma sipariş no', max: 30 },
+    { k: 'cmrNo', g: 'belge', l: 'CMR no (uluslararası)', max: 30 },
+    { k: 'incoterm', g: 'belge', l: 'Teslim şekli (Incoterms 2020)', t: 'sel' },
+    { k: 'customsDecl', g: 'belge', l: 'Gümrük beyannamesi no', max: 30 },
+    { k: 'transitDoc', g: 'belge', l: 'Transit belge (T1 / TIR karnesi)', max: 30 },
+
+    { k: 'destination', g: 'varis', l: 'Varış yeri (il / ülke)', ph: 'İzmir / TR', max: 60, field: true },
+    { k: 'route', g: 'varis', l: 'Güzergâh / rota', ph: 'Gebze → Bursa → İzmir', max: 120, field: true },
+
+    { k: 'instructions', g: 'not', l: 'Yükleme talimatı (sahada görünür)', t: 'area', max: 500, field: true },
+    { k: 'officeNote', g: 'not', l: 'Ofis notu (yalnızca ofis)', t: 'area', max: 500, priv: true }
+  ];
+  const ORDER_FIELDS = [
+    { k: 'po', l: 'Müşteri sipariş / PO no', max: 30 },
+    { k: 'waybill', l: 'İrsaliye no', max: 30 },
+    { k: 'address', l: 'Teslimat adresi', max: 160 },
+    { k: 'deliveryDate', l: 'İstenen teslim tarihi', t: 'date' }
+  ];
+  // ISO 6346: 4 harf (3 sahip kodu + U/J/Z) + 6 rakam + kontrol hanesi
+  const isoContainer = c => {
+    if (!/^[A-Z]{3}[UJZ]\d{7}$/.test(c)) return false;
+    // A=10 … 11, 22, 33 atlanır
+    const tab = ch => { const v = 10 + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.indexOf(ch); return v + (v > 10 ? 1 : 0) + (v > 20 ? 1 : 0) + (v > 30 ? 1 : 0); };
+    let t = 0; for (let i = 0; i < 10; i++) t += (i < 4 ? tab(c[i]) : +c[i]) * Math.pow(2, i);
+    return (t % 11) % 10 === +c[10];
+  };
+  const isTCKN = n => {
+    if (!/^[1-9]\d{10}$/.test(n)) return false;
+    const d = n.split('').map(Number);
+    const c10 = ((d[0] + d[2] + d[4] + d[6] + d[8]) * 7 - (d[1] + d[3] + d[5] + d[7])) % 10;
+    return (c10 + 10) % 10 === d[9] && d.slice(0, 10).reduce((a, b) => a + b, 0) % 10 === d[10];
+  };
+  const isVKN = n => {
+    if (!/^\d{10}$/.test(n)) return false;
+    const d = n.split('').map(Number); let s = 0;
+    for (let i = 0; i < 9; i++) { const t = (d[i] + 10 - (i + 1)) % 10; let v = (t * Math.pow(2, 10 - (i + 1))) % 9; if (t !== 0 && v === 0) v = 9; s += v; }
+    return (10 - (s % 10)) % 10 === d[9];
+  };
+  // Türk plakası: il kodu (01–81) + 1–3 harf + 2–4 rakam
+  const isTRPlate = p => /^(0[1-9]|[1-7]\d|8[01]) ?[A-Z]{1,3} ?\d{2,5}$/.test(String(p).replace(/\s+/g, ' ').trim());
+  const digits = s => String(s || '').replace(/\D/g, '');
+
+  // İstemciden gelen bilgiyi temizler: yalnızca tanımlı alanlar, doğru türde ve sınırlı uzunlukta
+  function cleanInfo(src) {
+    const o = {}; src = src || {};
+    for (const f of INFO_FIELDS) {
+      let v = src[f.k];
+      if (f.t === 'bool') { if (v === true || v === 'true' || v === 'on') o[f.k] = true; continue; }
+      if (v == null || v === '') continue;
+      if (f.t === 'num') { v = Number(String(v).replace(',', '.')); if (Number.isFinite(v)) o[f.k] = Math.round(v * 10) / 10; continue; }
+      v = String(v).trim().slice(0, f.max || 40);
+      if (f.t === 'sel' && !SEL[f.k][v]) continue;
+      if (f.t === 'dt' && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)) continue;
+      if (f.t === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) continue;
+      if (['trailer', 'containerNo', 'dock', 'seal2', 'waybill', 'cmrNo', 'customsDecl', 'transitDoc', 'bookingNo', 'loadRef'].includes(f.k)) v = norm(v);
+      if (f.k === 'plateCountry') v = v.toUpperCase().replace(/[^A-Z]/g, '');
+      if (f.k === 'containerNo') v = v.replace(/[\s-]/g, '');
+      if (f.k === 'carrierTaxNo' || f.k === 'driverId') v = digits(v);
+      if (v) o[f.k] = v;
+    }
+    // koşula bağlı alanlar (ör. konteyner tipi yalnız konteynerde) dışarıda kalır
+    for (const f of INFO_FIELDS) if (f.when && !f.when(o)) delete o[f.k];
+    return o;
+  }
+  function cleanOrderInfo(src) {
+    const o = {}; src = src || {};
+    for (const f of ORDER_FIELDS) {
+      let v = src[f.k]; if (v == null || v === '') continue;
+      v = String(v).trim().slice(0, f.max || 40);
+      if (f.t === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) continue;
+      if (v) o[f.k] = f.k === 'address' ? v : norm(v);
+    }
+    return o;
+  }
+  /* Kurallar. ctx: { plate, seal, adr (ADR'li ürün var mı), today ('YYYY-MM-DD') }
+     Hatalar atamayı durdurur; uyarılar yalnızca gösterilir. */
+  function validateInfo(i, ctx) {
+    const e = [], w = []; ctx = ctx || {};
+    if (ctx.plate && !i.foreignPlate && !isTRPlate(norm(ctx.plate))) e.push('Plaka Türk plakası biçiminde değil (ör. 34 ABC 123). Yabancı plakalıysa "Yabancı plakalı araç" kutusunu işaretleyin.');
+    if (i.trailer && !i.foreignPlate && !isTRPlate(i.trailer)) e.push('Dorse plakası Türk plakası biçiminde değil.');
+    if (i.trailer && ctx.plate && norm(ctx.plate).replace(/\s/g, '') === i.trailer.replace(/\s/g, '')) e.push('Dorse plakası çekici plakasıyla aynı olamaz.');
+    if (i.containerNo && !isoContainer(i.containerNo)) e.push(`Konteyner no ${i.containerNo} ISO 6346'ya uymuyor (4 harf + 7 rakam, son hane kontrol hanesi).`);
+    if (i.mode === 'KONT' && !i.containerNo) w.push('Konteyner taşımasında konteyner numarası girilmedi.');
+    if (i.carrierTaxNo && !(i.carrierTaxNo.length === 10 ? isVKN(i.carrierTaxNo) : isTCKN(i.carrierTaxNo))) e.push('Taşıyıcı VKN (10 hane) veya TCKN (11 hane) geçersiz.');
+    if (i.driverId && !isTCKN(i.driverId)) e.push('Sürücü TCKN geçersiz.');
+    if (i.driverPhone && !/^(\+?90|0)?5\d{9}$/.test(digits(i.driverPhone)) && !/^\+?\d{10,15}$/.test(i.driverPhone.replace(/[\s()-]/g, ''))) e.push('Sürücü telefonu geçersiz.');
+    if (i.apptStart && i.apptEnd && i.apptEnd <= i.apptStart) e.push('Randevu bitişi başlangıçtan sonra olmalı.');
+    if (i.apptStart && i.plannedDeparture && i.plannedDeparture < i.apptStart) e.push('Planlanan çıkış randevu başlangıcından önce olamaz.');
+    if (i.tempControlled) {
+      if (i.tempMin == null || i.tempMax == null) e.push('Sıcaklık kontrollü yükte en düşük ve en yüksek sıcaklığı girin.');
+      else if (i.tempMin > i.tempMax) e.push('En düşük sıcaklık en yüksekten büyük olamaz.');
+      else if (i.tempMin < -30 || i.tempMax > 30) e.push('Sıcaklık aralığı −30 °C ile +30 °C arasında olmalı.');
+    }
+    if ((i.mode === 'FRIGO' || /RF$/.test(i.containerType || '')) && !i.tempControlled) e.push('Frigorifik / reefer taşımada sıcaklık aralığını girin.');
+    if (i.palletExchange && !(i.palletCount >= 1 && i.palletCount <= 99 && Number.isInteger(i.palletCount))) e.push('Takas palet adedi 1–99 arası tam sayı olmalı.');
+    if (i.seal2 && ctx.seal && i.seal2 === norm(ctx.seal)) e.push('İkinci mühür birinci mühürle aynı olamaz.');
+    if (ctx.adr) {
+      if (!i.driverAdr) e.push('Siparişlerde ADR\'li (tehlikeli) ürün var: sürücünün ADR eğitim belgesini kontrol edip işaretleyin.');
+      else if (!i.driverAdrExpiry) e.push('Sürücünün ADR belgesinin geçerlilik tarihini girin.');
+      else if (ctx.today && i.driverAdrExpiry < ctx.today) e.push('Sürücünün ADR belgesinin süresi dolmuş.');
+      if (i.driverSrc && i.driverSrc !== 'SRC5') w.push('ADR\'li yük: sürücünün SRC belgesi SRC 5 değil.');
+      if (i.vehicleAdr && i.vehicleAdrExpiry && ctx.today && i.vehicleAdrExpiry < ctx.today) e.push('Aracın ADR uygunluk belgesinin süresi dolmuş.');
+      if (!i.vehicleAdr) w.push('ADR\'li yük: aracın ADR uygunluk belgesi işaretlenmedi (tanker ve bazı sınıflarda zorunludur).');
+    }
+    if (i.driverSrcExpiry && ctx.today && i.driverSrcExpiry < ctx.today) e.push('Sürücünün SRC belgesinin süresi dolmuş.');
+    if (i.driverSrc === 'SRC4' && (i.foreignPlate || i.cmrNo || i.transitDoc)) w.push('Uluslararası taşıma görünüyor; sürücünün SRC 3 belgesi gerekir.');
+    if ((i.cmrNo || i.customsDecl || i.transitDoc) && !i.incoterm) w.push('Uluslararası belge girildi; teslim şeklini (Incoterms) seçin.');
+    if (i.foreignPlate && !i.cmrNo) w.push('Yabancı plakalı araç: CMR numarası girilmedi.');
+    return { errors: e, warnings: w };
+  }
+
+  const E = { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE,
+    INFO_GROUPS, INFO_FIELDS, ORDER_FIELDS, SEL, cleanInfo, cleanOrderInfo, validateInfo, isoContainer, isTCKN, isVKN, isTRPlate };
   if (typeof module !== 'undefined' && module.exports) module.exports = E; else root.YE = E;
 })(this);
