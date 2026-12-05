@@ -71,6 +71,10 @@
         if (st.adr || !top.stack || top.fragile || st.stop !== it.stop) continue;
         const fits = (it.l <= st.l && it.w <= st.w) || (it.w <= st.l && it.l <= st.w);
         if (!fits || st.h + it.h > vt.H || it.kg > top.kg) continue;
+        // ürün kartındaki istif sınırları: azami kat ve üstüne binebilecek azami yük
+        const n = st.units.length + 1;
+        if ([...st.units, it].some(x => x.maxLayers && n > x.maxLayers)) continue;
+        if (st.units.some((x, j) => x.maxTopKg != null && st.units.slice(j + 1).reduce((a, y) => a + y.kg, 0) + it.kg > x.maxTopKg)) continue;
         st.units.push(it); st.h += it.h; st.kg += it.kg; return true;
       }
       return false;
@@ -247,6 +251,78 @@
     { k: 'customerSku', l: 'Müşteri ürün kodu', max: 30 },
     { k: 'lineNote', l: 'Satır notu', max: 80, field: true }
   ];
+  /* Ürün kartı (ürün ana verisi): Oracle WMS item master (barkod, koli adedi, kat başına koli / palet kat sayısı,
+     lot zorunluluğu, raf ömrü, tehlikeli madde), Infor WMS ürün (net/brüt ağırlık, giriş/çıkış raf ömrü),
+     SAP EWM ürün ana verisi (depolama koşulu, tehlikeli madde) ve ADR / GTİP gereklilikleri. */
+  const PRODUCT_GROUPS = {
+    kimlik: 'Kimlik ve barkod', olcu: 'Ölçü, ambalaj ve palet', istif: 'İstif ve elleçleme', adr: 'Tehlikeli madde (ADR)',
+    saklama: 'Saklama koşulları', izl: 'İzlenebilirlik ve raf ömrü', ticari: 'Ticari ve gümrük', not: 'Notlar'
+  };
+  Object.assign(SEL, {
+    uom: { ADET: 'Adet', KOLI: 'Koli', PALET: 'Palet', KG: 'Kilogram', LT: 'Litre', M: 'Metre' },
+    adr: { '1': '1 · Patlayıcılar', '2.1': '2.1 · Yanıcı gazlar', '2.2': '2.2 · Yanıcı olmayan gazlar', '2.3': '2.3 · Zehirli gazlar', '3': '3 · Yanıcı sıvılar',
+      '4.1': '4.1 · Yanıcı katılar', '4.2': '4.2 · Kendiliğinden yanabilen', '4.3': '4.3 · Su ile tehlikeli gaz çıkaran', '5.1': '5.1 · Yükseltgen', '5.2': '5.2 · Organik peroksit',
+      '6.1': '6.1 · Zehirli', '6.2': '6.2 · Bulaşıcı', '7': '7 · Radyoaktif', '8': '8 · Aşındırıcı', '9': '9 · Çeşitli tehlikeli maddeler' },
+    packingGroup: { I: 'I · Yüksek tehlike', II: 'II · Orta tehlike', III: 'III · Düşük tehlike' },
+    tunnelCode: { B: 'B', 'B/D': 'B/D', 'B/E': 'B/E', C: 'C', 'C/D': 'C/D', 'C/E': 'C/E', D: 'D', 'D/E': 'D/E', E: 'E', '-': '— (kısıtlama yok)' },
+    rotation: { FIFO: 'FIFO · ilk giren ilk çıkar', FEFO: 'FEFO · son kullanma tarihi yakın olan önce', LIFO: 'LIFO · son giren ilk çıkar' },
+    storageClass: { ORTAM: 'Ortam (15–25 °C)', SERIN: 'Serin (8–15 °C)', SOGUK: 'Soğuk zincir (2–8 °C)', DONUK: 'Donuk (−18 °C ve altı)' }
+  });
+  const isADR = i => !!i.adr;
+  const PRODUCT_FIELDS = [
+    { k: 'sku', g: 'kimlik', l: 'Stok kodu', ph: 'DTJ-001', max: 64 },
+    { k: 'name', g: 'kimlik', l: 'Ürün adı', max: 120, req: true },
+    { k: 'gtin', g: 'kimlik', l: 'Ürün barkodu (GTIN / EAN-13)', ph: '8690000000000', max: 14 },
+    { k: 'gtinCase', g: 'kimlik', l: 'Koli barkodu (GTIN-14 / ITF-14)', max: 14 },
+    { k: 'category', g: 'kimlik', l: 'Kategori / ürün grubu', max: 60 },
+    { k: 'brand', g: 'kimlik', l: 'Marka', max: 60 },
+    { k: 'supplier', g: 'kimlik', l: 'Tedarikçi / üretici', max: 80 },
+    { k: 'uom', g: 'kimlik', l: 'Stok birimi', t: 'sel' },
+    { k: 'inactive', g: 'kimlik', l: 'Pasif (yeni siparişlerde seçilemez)', t: 'bool' },
+
+    { k: 'l', g: 'olcu', l: 'Boy (cm)', t: 'num', req: true },
+    { k: 'w', g: 'olcu', l: 'En (cm)', t: 'num', req: true },
+    { k: 'h', g: 'olcu', l: 'Yükseklik (cm)', t: 'num', req: true },
+    { k: 'kg', g: 'olcu', l: 'Brüt ağırlık (kg)', t: 'num', req: true },
+    { k: 'netKg', g: 'olcu', l: 'Net ağırlık (kg)', t: 'num' },
+    { k: 'unitsPerCase', g: 'olcu', l: 'Koli içi adet', t: 'num' },
+    { k: 'casesPerLayer', g: 'olcu', l: 'Bir kattaki koli (Ti)', t: 'num' },
+    { k: 'layersPerPallet', g: 'olcu', l: 'Palet kat sayısı (Hi)', t: 'num' },
+    { k: 'palletType', g: 'olcu', l: 'Palet tipi', t: 'sel' },
+
+    { k: 'stack', g: 'istif', l: 'İstiflenebilir (üstüne yük konabilir)', t: 'bool', def: true },
+    { k: 'maxLayers', g: 'istif', l: 'Azami istif katı', t: 'num', when: i => i.stack },
+    { k: 'maxTopKg', g: 'istif', l: 'Üstüne binebilecek azami yük (kg)', t: 'num', when: i => i.stack },
+    { k: 'fragile', g: 'istif', l: 'Kırılgan', t: 'bool' },
+    { k: 'thisSideUp', g: 'istif', l: 'Bu taraf yukarı (devrilmez)', t: 'bool' },
+
+    { k: 'adr', g: 'adr', l: 'ADR sınıfı (tehlikeli değilse boş)', t: 'sel' },
+    { k: 'unNo', g: 'adr', l: 'UN numarası', ph: '1263', max: 4, when: isADR },
+    { k: 'properName', g: 'adr', l: 'Resmî taşıma adı', ph: 'BOYA', max: 120, when: isADR },
+    { k: 'packingGroup', g: 'adr', l: 'Ambalaj grubu', t: 'sel', when: isADR },
+    { k: 'tunnelCode', g: 'adr', l: 'Tünel kodu', t: 'sel', when: isADR },
+    { k: 'adrLQ', g: 'adr', l: 'Sınırlı miktar (LQ) ambalajı', t: 'bool', when: isADR },
+
+    { k: 'storageClass', g: 'saklama', l: 'Saklama sınıfı', t: 'sel' },
+    { k: 'tempMin', g: 'saklama', l: 'En düşük sıcaklık (°C)', t: 'num' },
+    { k: 'tempMax', g: 'saklama', l: 'En yüksek sıcaklık (°C)', t: 'num' },
+    { k: 'humidity', g: 'saklama', l: 'Nemden korunmalı', t: 'bool' },
+    { k: 'food', g: 'saklama', l: 'Gıda / gıdayla temas eden ürün', t: 'bool' },
+
+    { k: 'lotControl', g: 'izl', l: 'Lot / parti takibi zorunlu', t: 'bool' },
+    { k: 'expiryControl', g: 'izl', l: 'Son kullanma tarihi takibi', t: 'bool' },
+    { k: 'serialControl', g: 'izl', l: 'Seri numarası takibi', t: 'bool' },
+    { k: 'rotation', g: 'izl', l: 'Stok çıkış kuralı', t: 'sel' },
+    { k: 'shelfLifeDays', g: 'izl', l: 'Toplam raf ömrü (gün)', t: 'num' },
+    { k: 'minShelfLifeOut', g: 'izl', l: 'Sevkte asgari kalan raf ömrü (gün)', t: 'num' },
+
+    { k: 'hsCode', g: 'ticari', l: 'GTİP / HS kodu', ph: '340220900000', max: 12 },
+    { k: 'origin', g: 'ticari', l: 'Menşe ülke kodu', ph: 'TR', max: 2 },
+    { k: 'unitValue', g: 'ticari', l: 'Birim değer', t: 'num' },
+    { k: 'currency', g: 'ticari', l: 'Para birimi', t: 'sel' },
+
+    { k: 'handlingNote', g: 'not', l: 'Elleçleme talimatı (sahada görünür)', t: 'area', max: 300 }
+  ];
   // ISO 6346: 4 harf (3 sahip kodu + U/J/Z) + 6 rakam + kontrol hanesi
   const isoContainer = c => {
     if (!/^[A-Z]{3}[UJZ]\d{7}$/.test(c)) return false;
@@ -354,11 +430,26 @@
           const left = dayDiff(l.expiry, o.deliveryDate || ctx.today);
           if (left < o.shelfLifeMin) w.push(ln + `teslimde kalan raf ömrü ${left} gün; alıcı en az ${o.shelfLifeMin} gün istiyor.`);
         }
+        if (p.inactive) e.push(ln + 'ürün kartı pasif; yeni siparişte kullanılamaz.');
+        if (p.lotControl && !l.lot) w.push(ln + 'lot takipli ürün; lot / parti no girin.');
+        if (p.expiryControl && !l.expiry) w.push(ln + 'SKT takipli ürün; son kullanma tarihini girin.');
+        if (l.expiry && p.minShelfLifeOut && ctx.today && !(l.expiry < ctx.today)) {
+          const left = dayDiff(l.expiry, ctx.today);
+          if (left < p.minShelfLifeOut) w.push(ln + `kalan raf ömrü ${left} gün; ürün kartına göre sevkte en az ${p.minShelfLifeOut} gün olmalı.`);
+        }
         if (o.maxPalletHeight && p.h > o.maxPalletHeight) w.push(ln + `palet yüksekliği ${p.h} cm; alıcının sınırı ${o.maxPalletHeight} cm.`);
         if (o.palletType === 'IND' && p.w === 80 && p.l === 120) w.push(ln + 'ürün 120×80 palette; alıcı endüstriyel (120×100) palet istiyor.');
         if (o.palletType === 'EUR' && p.w === 100 && p.l === 120) w.push(ln + 'ürün 120×100 palette; alıcı EUR (120×80) palet istiyor.');
       });
     }
+    // araç düzeyi: gıda ile tehlikeli madde, sıcaklık gereksinimi
+    const ps = orders.flatMap(o => (o.lines || []).map(l => P(l.pid)));
+    if (ps.some(p => p.food) && ps.some(p => p.adr)) w.push('Aynı araçta gıda ürünü ile tehlikeli madde (ADR) var; ayrı yükleme veya ayırıcı gerekir.');
+    const cold = ps.filter(p => p.tempMax != null && p.tempMax <= 8);
+    if (cold.length && ctx.info && !ctx.info.tempControlled) w.push(`Soğuk zincir ürünü var (${[...new Set(cold.map(p => p.name))].join(', ')}); araç bilgilerinde sıcaklık kontrolünü açın.`);
+    if (ctx.info && ctx.info.tempControlled) ps.forEach(p => {
+      if (p.tempMin != null && (ctx.info.tempMin < p.tempMin || ctx.info.tempMax > p.tempMax)) w.push(`${p.name}: araç sıcaklığı (${ctx.info.tempMin}…${ctx.info.tempMax} °C) ürünün aralığının (${p.tempMin}…${p.tempMax} °C) dışında.`);
+    });
     if (stops.length && stops.length < orders.length) w.push('Bazı siparişlerde teslim sırası yok; bunlar en son durak sayılıp aracın en içine yüklenir.');
     return { errors: e, warnings: w };
   }
@@ -399,7 +490,65 @@
     return { errors: e, warnings: w };
   }
 
+  // Ürün kartını temizler; yalnızca src'de bulunan alanlar (kısmi güncelleme için 'has' döner)
+  function cleanProduct(src) {
+    src = src || {};
+    const o = cleanFields(PRODUCT_FIELDS, src);
+    if (o.sku) o.sku = o.sku.toUpperCase(); if (o.gtin) o.gtin = digits(o.gtin); if (o.gtinCase) o.gtinCase = digits(o.gtinCase);
+    if (o.hsCode) o.hsCode = digits(o.hsCode); if (o.unNo) o.unNo = digits(o.unNo);
+    if (o.origin) o.origin = o.origin.toUpperCase().replace(/[^A-Z]/g, '');
+    if (o.name) o.name = String(src.name).trim().slice(0, 120); // ad büyük harfe çevrilmez
+    for (const f of PRODUCT_FIELDS) if (f.when && !f.when(o)) delete o[f.k];
+    return o;
+  }
+  const gtinOk = c => /^(\d{8}|\d{12,14})$/.test(c) && gs1Check(c.slice(0, -1)) === +c.slice(-1);
+  const isInt = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
+  /* Ürün kuralları. others: diğer ürünler (tekrar kontrolü) */
+  function validateProduct(p, others) {
+    const e = [], w = []; others = others || [];
+    if (!p.name) e.push('Ürün adı zorunlu.');
+    if (!(p.l > 0 && p.l <= 1400 && p.w > 0 && p.w <= 260 && p.h > 0 && p.h <= 300)) e.push('Ölçüler geçersiz (boy ≤ 1400, en ≤ 260, yükseklik ≤ 300 cm).');
+    if (!(p.kg > 0 && p.kg <= 30000)) e.push('Brüt ağırlık 0–30.000 kg arası olmalı.');
+    if (p.netKg != null && !(p.netKg > 0 && p.netKg <= p.kg)) e.push('Net ağırlık sıfırdan büyük ve brüt ağırlıktan küçük olmalı.');
+    if (p.sku && others.some(x => x.sku === p.sku)) e.push(`${p.sku} stok kodu başka bir üründe kayıtlı.`);
+    if (p.gtin && !gtinOk(p.gtin)) e.push(`Ürün barkodu ${p.gtin} geçersiz (8, 12, 13 veya 14 hane; son hane GS1 kontrol hanesi).`);
+    if (p.gtinCase && !gtinOk(p.gtinCase)) e.push(`Koli barkodu ${p.gtinCase} geçersiz.`);
+    if (p.gtin && p.gtin === p.gtinCase) e.push('Koli barkodu ürün barkoduyla aynı olamaz.');
+    if (p.gtin && others.some(x => x.gtin === p.gtin || x.gtinCase === p.gtin)) e.push(`${p.gtin} barkodu başka bir üründe kayıtlı.`);
+    if (p.gtinCase && others.some(x => x.gtin === p.gtinCase || x.gtinCase === p.gtinCase)) e.push(`${p.gtinCase} barkodu başka bir üründe kayıtlı.`);
+    for (const [k, l, a, b] of [['unitsPerCase', 'Koli içi adet', 1, 100000], ['casesPerLayer', 'Bir kattaki koli', 1, 200], ['layersPerPallet', 'Palet kat sayısı', 1, 50],
+      ['maxLayers', 'Azami istif katı', 1, 10], ['shelfLifeDays', 'Toplam raf ömrü', 1, 36500], ['minShelfLifeOut', 'Sevkte asgari raf ömrü', 1, 36500]])
+      if (p[k] != null && !isInt(p[k], a, b)) e.push(`${l} ${a}–${b} arası tam sayı olmalı.`);
+    if (p.maxTopKg != null && !(p.maxTopKg >= 0 && p.maxTopKg <= 30000)) e.push('Üstüne binebilecek yük 0–30.000 kg arası olmalı.');
+    if (p.stack && p.maxLayers === 1) w.push('Azami istif katı 1: ürün fiilen istiflenmez.');
+    if (p.fragile && p.stack) w.push('Kırılgan ürün: planda en üst kata konur, üzerine yük gelmez.');
+    if (p.tempMin != null || p.tempMax != null) {
+      if (p.tempMin == null || p.tempMax == null) e.push('Sıcaklık aralığının iki ucunu da girin.');
+      else if (p.tempMin > p.tempMax) e.push('En düşük sıcaklık en yüksekten büyük olamaz.');
+      else if (p.tempMin < -40 || p.tempMax > 50) e.push('Sıcaklık −40 °C ile +50 °C arasında olmalı.');
+    }
+    const SC = { ORTAM: [15, 25], SERIN: [8, 15], SOGUK: [2, 8], DONUK: [-40, -18] }[p.storageClass];
+    if (SC && p.tempMin != null && p.tempMax != null && (p.tempMin < SC[0] - 0.01 || p.tempMax > SC[1] + 0.01)) w.push(`Sıcaklık aralığı ${SEL.storageClass[p.storageClass]} sınıfının dışında.`);
+    if (p.adr) {
+      if (p.unNo && !/^\d{4}$/.test(p.unNo)) e.push('UN numarası 4 hane olmalı (ör. 1263).');
+      if (!p.unNo) w.push('ADR\'li üründe UN numarası girilmedi (taşıma evrakında zorunludur).');
+      if (!p.packingGroup && !/^(1|2\.\d|6\.2|7)$/.test(p.adr)) w.push('ADR\'li üründe ambalaj grubu seçilmedi.');
+      if (p.food) w.push('Ürün hem gıda hem tehlikeli madde olarak işaretli.');
+    }
+    if (p.hsCode && !/^\d{6,12}$/.test(p.hsCode)) e.push('GTİP / HS kodu 6–12 hane olmalı.');
+    if (p.origin && p.origin.length !== 2) e.push('Menşe ülke kodu 2 harf olmalı (ör. TR).');
+    if (p.unitValue != null && p.unitValue < 0) e.push('Birim değer eksi olamaz.');
+    if (p.unitValue && !p.currency) e.push('Birim değer girildi; para birimini seçin.');
+    if (p.minShelfLifeOut && p.shelfLifeDays && p.minShelfLifeOut >= p.shelfLifeDays) e.push('Sevkte asgari raf ömrü toplam raf ömründen kısa olmalı.');
+    if (p.rotation === 'FEFO' && !p.expiryControl) w.push('FEFO kuralı için son kullanma tarihi takibini açın.');
+    if (p.expiryControl && p.rotation === 'LIFO') w.push('SKT takipli üründe LIFO çıkış, tarihi geçen stok riskini artırır.');
+    if (p.casesPerLayer && p.layersPerPallet && p.unitsPerCase) { /* bilgi amaçlı: palet adedi = Ti × Hi × koli içi */ }
+    return { errors: e, warnings: w };
+  }
+  // Paletteki toplam adet (Ti × Hi × koli içi)
+  const palletQty = p => p.casesPerLayer && p.layersPerPallet ? p.casesPerLayer * p.layersPerPallet * (p.unitsPerCase || 1) : null;
+
   const E = { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE,
-    INFO_GROUPS, INFO_FIELDS, ORDER_GROUPS, ORDER_FIELDS, LINE_FIELDS, SEL, cleanInfo, cleanOrderInfo, cleanLineInfo, validateInfo, validateOrders, isoContainer, isTCKN, isVKN, isTRPlate };
+    INFO_GROUPS, INFO_FIELDS, ORDER_GROUPS, ORDER_FIELDS, LINE_FIELDS, SEL, cleanInfo, cleanOrderInfo, cleanLineInfo, validateInfo, validateOrders, PRODUCT_GROUPS, PRODUCT_FIELDS, cleanProduct, validateProduct, gtinOk, palletQty, isoContainer, isTCKN, isVKN, isTRPlate };
   if (typeof module !== 'undefined' && module.exports) module.exports = E; else root.YE = E;
 })(this);

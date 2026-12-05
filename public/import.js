@@ -18,7 +18,22 @@ const PRODUCT_COLS = {
   kg: ['agirlik', 'agirlikkg', 'kg', 'brut', 'brutkg', 'brutagirlik'],
   stack: ['istif', 'istiflenebilir', 'istiflenir', 'ustusteistif'],
   fragile: ['kirilgan', 'hassas'],
-  adr: ['adr', 'adrsinifi', 'tehlikelimadde']
+  adr: ['adr', 'adrsinifi', 'tehlikelimadde'],
+  gtin: ['gtin', 'ean', 'ean13', 'barkodno', 'urunbarkodu'],
+  gtinCase: ['kolibarkodu', 'itf14', 'gtin14'],
+  category: ['kategori', 'urungrubu', 'grup'],
+  brand: ['marka'],
+  supplier: ['tedarikci', 'uretici'],
+  uom: ['birim', 'olcubirimi', 'stokbirimi'],
+  unitsPerCase: ['koliiciadet', 'koliadedi', 'koliici'],
+  casesPerLayer: ['katkoli', 'kattakikoli', 'ti'],
+  layersPerPallet: ['paletkat', 'paletkatsayisi', 'hi'],
+  unNo: ['un', 'unno', 'unnumarasi'],
+  hsCode: ['gtip', 'hs', 'hskodu', 'gtipkodu'],
+  origin: ['mense', 'menseulke', 'menseulkekodu'],
+  shelfLifeDays: ['rafomru', 'toplamrafomru'],
+  tempMin: ['minsicaklik', 'endusuksicaklik'],
+  tempMax: ['maxsicaklik', 'enyuksekscaklik', 'enyukseksicaklik']
 };
 const ORDER_COLS = {
   no: ['siparisno', 'siparis', 'sipno', 'siparisnumarasi', 'belgeno', 'orderno'],
@@ -105,6 +120,8 @@ function isoDate(v) {
 const hkey = s => String(s ?? '').toLocaleLowerCase('tr-TR')
   .replace(/ı/g, 'i').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c')
   .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+// Excel'e aktarılan ürün sayfasının başlıkları da geri okunabilsin: her alanın etiketi takma ad olur
+YE.PRODUCT_FIELDS.forEach(f => { const a = PRODUCT_COLS[f.k] = PRODUCT_COLS[f.k] || []; for (const k of [hkey(f.l), hkey(f.l.replace(/ \(.*\)$/, '')).replace(/\*$/, '')]) if (k && !a.includes(k)) a.push(k); });
 function num(v) {
   if (typeof v === 'number') return v;
   let s = String(v ?? '').trim().replace(/\s/g, '');
@@ -173,10 +190,11 @@ const errBox = list => `<div class="flash err" style="max-height:220px;overflow:
 /* ---------- şablonlar ---------- */
 function templateProducts() {
   downloadCSV('yoyo-urun-sablonu.csv', [
-    ['Stok Kodu', 'Ürün Adı', 'Boy (cm)', 'En (cm)', 'Yükseklik (cm)', 'Ağırlık (kg)', 'İstiflenebilir', 'Kırılgan', 'ADR Sınıfı'],
-    ['DTJ-001', 'Deterjan Paleti', 120, 80, 140, 650, 'Evet', 'Hayır', ''],
-    ['CAM-010', 'Cam Şişe Paleti', 120, 80, 120, '420,5', 'Hayır', 'Evet', ''],
-    ['BOY-3', 'Boya / Tiner Paleti', 120, 80, 110, 520, 'Hayır', 'Hayır', '3']
+    ['Stok Kodu', 'Ürün Adı', 'Boy (cm)', 'En (cm)', 'Yükseklik (cm)', 'Ağırlık (kg)', 'İstiflenebilir', 'Azami İstif Katı', 'Kırılgan', 'ADR Sınıfı', 'UN No', 'Barkod No', 'Kategori', 'Marka', 'Koli İçi Adet', 'Kattaki Koli', 'Palet Kat Sayısı', 'Saklama Sınıfı', 'Min Sıcaklık', 'Max Sıcaklık', 'Lot / parti takibi zorunlu', 'Son kullanma tarihi takibi', 'Raf Ömrü', 'GTİP', 'Menşe'],
+    ['DTJ-001', 'Deterjan Paleti', 120, 80, 140, 650, 'Evet', 2, 'Hayır', '', '', '8691234567890', 'Temizlik', 'Örnek', 12, 8, 5, 'Ortam', '', '', 'Evet', 'Hayır', '', '340220900000', 'TR'],
+    ['CAM-010', 'Cam Şişe Paleti', 120, 80, 120, '420,5', 'Hayır', '', 'Evet', '', '', '', 'Ambalaj', '', '', '', '', '', '', '', '', '', '', '', ''],
+    ['BOY-3', 'Boya / Tiner Paleti', 120, 80, 110, 520, 'Hayır', '', 'Hayır', '3', '1263', '', 'Boya', '', '', '', '', '', '', '', 'Evet', 'Evet', 730, '320890910000', 'TR'],
+    ['# Zorunlu: Ürün Adı, ölçüler, Ağırlık. Diğer sütunlar isteğe bağlıdır; Excel\'e aktar ile indirilen Ürünler sayfası da doğrudan geri yüklenebilir.']
   ]);
 }
 function templateOrders() {
@@ -197,22 +215,29 @@ function importProductsUI() {
     let rows;
     try { rows = await readTable(file); } catch (e) { return toast(e.message); }
     const h = findHeader(rows, PRODUCT_COLS);
-    const missing = ['name', 'l', 'w', 'h', 'kg'].filter(f => h.map[f] == null);
+    // yeni ürün için ad, ölçüler ve ağırlık gerekir; yalnızca stok koduyla güncellemede diğer sütunlar isteğe bağlıdır
+    const missing = h.map.sku == null && h.map.name == null ? ['name'] : h.map.sku == null ? ['l', 'w', 'h', 'kg'].filter(f => h.map[f] == null) : [];
     if (h.idx < 0 || missing.length) return openModal(`<div class="card-h"><h2>Ürün dosyası okunamadı</h2><button class="btn" onclick="closeModal()">Kapat</button></div>
-      ${errBox([`Bulunamayan sütunlar: ${missing.map(f => ({ name: 'Ürün Adı', l: 'Boy', w: 'En', h: 'Yükseklik', kg: 'Ağırlık' }[f])).join(', ')}.`, 'İlk satırda sütun başlıkları olmalı. Şablonu indirip ona göre doldurabilirsiniz.'])}
+      ${errBox([`Bulunamayan sütunlar: ${missing.map(f => ({ name: 'Stok Kodu veya Ürün Adı', l: 'Boy', w: 'En', h: 'Yükseklik', kg: 'Ağırlık' }[f])).join(', ')}.`, 'İlk satırda sütun başlıkları olmalı. Şablonu indirip ona göre doldurabilirsiniz.'])}
       <button class="btn" onclick="templateProducts()">Şablonu indir</button>`);
     const g = (r, f) => h.map[f] == null ? '' : r[h.map[f]];
+    // yalnızca dosyada bulunan sütunlar gönderilir; güncellemede diğer alanlar korunur
+    const bad = [];
     const data = rows.slice(h.idx + 1).map((r, i) => ({ r, row: h.idx + i + 2 })).filter(x => x.r.some(c => cellStr(c)) && !cellStr(x.r[0]).startsWith('#'))
-      .map(({ r, row }) => ({ row, sku: cellStr(g(r, 'sku')), name: cellStr(g(r, 'name')), l: num(g(r, 'l')), w: num(g(r, 'w')), h: num(g(r, 'h')), kg: num(g(r, 'kg')),
-        stack: bool(g(r, 'stack'), true), fragile: bool(g(r, 'fragile'), false), adr: cellStr(g(r, 'adr')) }));
+      .map(({ r, row }) => { const d = { row };
+        for (const f of YE.PRODUCT_FIELDS) { if (h.map[f.k] == null) continue;
+          const v = f.t === 'bool' ? (cellStr(g(r, f.k)) ? bool(g(r, f.k), false) : (f.k === 'stack' ? true : false)) : fieldVal(f, g(r, f.k));
+          if (v === null) { bad.push(`Satır ${row}: ${f.l} okunamadı (${cellStr(g(r, f.k))}).`); d[f.k] = ''; } else d[f.k] = v; }
+        return d; });
     if (!data.length) return toast('Dosyada ürün satırı yok.');
+    if (bad.length) return openModal(`<div class="card-h"><h2>Ürün dosyasında hatalı hücreler</h2><button class="btn" onclick="closeModal()">Kapat</button></div>${errBox(bad.slice(0, 50))}`);
     const known = new Set(st.products.map(p => p.sku).filter(Boolean)), names = new Set(st.products.map(p => p.name.toLocaleUpperCase('tr-TR')));
-    const upd = data.filter(d => d.sku ? known.has(d.sku.toUpperCase()) : names.has(d.name.toLocaleUpperCase('tr-TR'))).length;
+    const upd = data.filter(d => d.sku ? known.has(String(d.sku).toUpperCase()) : names.has(String(d.name || '').toLocaleUpperCase('tr-TR'))).length;
     ui.tmp.importProducts = data;
     openModal(`<div class="card-h"><h2>Ürün içe aktarma</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
-      <p class="muted" style="margin-top:0"><b>${esc(file.name)}</b> · ${data.length} ürün · ${data.length - upd} yeni, ${upd} güncellenecek</p>
+      <p class="muted" style="margin-top:0"><b>${esc(file.name)}</b> · ${data.length} ürün · ${data.length - upd} yeni, ${upd} güncellenecek · ${Object.keys(h.map).length} sütun tanındı. Dosyada olmayan alanlar mevcut ürünlerde korunur.</p>
       <div class="tbl" style="max-height:340px;overflow:auto"><table><thead><tr><th>Satır</th><th>Stok kodu</th><th>Ürün</th><th>Ölçü (cm)</th><th>Ağırlık</th><th>Özellik</th></tr></thead><tbody>
-      ${data.slice(0, 200).map(d => `<tr><td>${d.row}</td><td>${esc(d.sku) || '<span class="muted">—</span>'}</td><td>${esc(d.name)}</td><td>${[d.l, d.w, d.h].map(v => isNaN(v) ? '<b style="color:var(--err)">?</b>' : fmt(v)).join('×')}</td><td>${isNaN(d.kg) ? '<b style="color:var(--err)">?</b>' : fmt(d.kg) + ' kg'}</td><td>${tags(d) || '<span class="muted">—</span>'}</td></tr>`).join('')}
+      ${data.slice(0, 200).map(d => `<tr><td>${d.row}</td><td>${esc(d.sku) || '<span class="muted">—</span>'}</td><td>${esc(d.name)}</td><td>${[d.l, d.w, d.h].map(v => v == null || v === '' ? '<span class="muted">·</span>' : fmt(v)).join('×')}</td><td>${d.kg == null || d.kg === '' ? '<span class="muted">·</span>' : fmt(d.kg) + ' kg'}</td><td>${tags(d) || '<span class="muted">—</span>'}</td></tr>`).join('')}
       </tbody></table></div>${data.length > 200 ? `<p class="muted">… ve ${data.length - 200} satır daha</p>` : ''}
       <div id="impErr"></div>
       <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" onclick="sendProducts(this)">${data.length} ürünü içe aktar</button></div>`);
@@ -366,8 +391,7 @@ async function exportExcel() {
   XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Birim', 'Sorun', 'Not', 'Bildiren', 'Bildirim zamanı', 'Karar', 'Karar veren', 'Karar zamanı', 'Karar notu'], ...issueRows]), 'Sorunlar');
   XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Fotoğraf', 'Zaman', 'Çeken', 'SHA-256', 'Adres'], ...photoRows], [16, 12, 34, 19, 18, 66, 60]), 'Fotoğraflar');
   XLSX.utils.book_append_sheet(wb, xSheet([['Rapor no', 'Plaka', 'Zaman', 'Kişi', 'Tür', 'Olay'], ...logRows], [16, 12, 19, 18, 8, 90]), 'Olaylar');
-  XLSX.utils.book_append_sheet(wb, xSheet([['Stok kodu', 'Ürün', 'Boy (cm)', 'En (cm)', 'Yükseklik (cm)', 'Ağırlık (kg)', 'İstiflenebilir', 'Kırılgan', 'ADR sınıfı'],
-    ...st.products.map(p => [p.sku || '', p.name, p.l, p.w, p.h, p.kg, xYesNo(p.stack), xYesNo(p.fragile), p.adr || ''])]), 'Ürünler');
+  XLSX.utils.book_append_sheet(wb, xSheet([YE.PRODUCT_FIELDS.map(f => f.l), ...st.products.map(p => YE.PRODUCT_FIELDS.map(f => f.t === 'bool' ? xYesNo(p[f.k]) : xVal(f, p[f.k])))]), 'Ürünler');
   const d = new Date(), pad = n => String(n).padStart(2, '0');
   XLSX.writeFile(wb, `yoyo-sevkiyatlar-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.xlsx`, { compression: true });
   toast(`Excel hazır: ${all.length} sevkiyat, ${unitRows.length} birim.`);

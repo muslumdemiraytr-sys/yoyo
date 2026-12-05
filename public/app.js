@@ -1,6 +1,6 @@
 /* YOYO – istemci uygulaması (ofis / yüklemeci / forklift) */
 'use strict';
-const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE, INFO_GROUPS, INFO_FIELDS, ORDER_GROUPS, ORDER_FIELDS, LINE_FIELDS, SEL, cleanInfo, validateInfo, cleanOrderInfo, cleanLineInfo, validateOrders } = YE;
+const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE, INFO_GROUPS, INFO_FIELDS, ORDER_GROUPS, ORDER_FIELDS, LINE_FIELDS, SEL, cleanInfo, validateInfo, cleanOrderInfo, cleanLineInfo, validateOrders, PRODUCT_GROUPS, PRODUCT_FIELDS, cleanProduct, validateProduct, palletQty } = YE;
 const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır'];
 const STEPIC = ['kamyon', 'barkod-okut', 'forklift', 'kantar', 'muhur', 'sevk-tamam'];
 const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6 };
@@ -261,7 +261,12 @@ const prod = id => st.products.find(p => p.id === id) || { name: '?', l: 0, w: 0
 const byId = id => st.shipments.find(s => s.id === id);
 function bar(a, b, okk) { return `<div class="progress${okk ? ' ok' : ''}"><i style="width:${b ? a / b * 100 : 0}%"></i></div>`; }
 function badge(s) { return `<span class="badge b-${s}">${STATUS[s]}</span>`; }
-function tags(p) { return (p.adr ? `<span class="tag t-adr">ADR ${esc(p.adr)}</span>` : '') + (p.fragile ? '<span class="tag t-fr">KIRILGAN</span>' : '') + (p.stack ? '<span class="tag t-st">İSTİFLENİR</span>' : ''); }
+function tags(p) {
+  return (p.inactive ? '<span class="tag t-fr">PASİF</span>' : '') + (p.adr ? `<span class="tag t-adr">ADR ${esc(p.adr)}${p.unNo ? ' · UN' + esc(p.unNo) : ''}</span>` : '') + (p.fragile ? '<span class="tag t-fr">KIRILGAN</span>' : '')
+    + (p.stack ? `<span class="tag t-st">İSTİFLENİR${p.maxLayers ? ' ≤' + p.maxLayers + ' KAT' : ''}</span>` : '') + (p.thisSideUp ? '<span class="tag t-st">↑ BU TARAF YUKARI</span>' : '')
+    + (p.tempMin != null ? `<span class="tag t-cold">${p.tempMin}…${p.tempMax} °C</span>` : '') + (p.food ? '<span class="tag t-st">GIDA</span>' : '')
+    + (p.lotControl ? '<span class="tag t-st">LOT</span>' : '') + (p.expiryControl ? '<span class="tag t-st">SKT</span>' : '') + (p.humidity ? '<span class="tag t-st">NEM</span>' : '');
+}
 function stepper(s) { const k = STEPIDX[s.status]; return `<div class="stepper">${STEPS.map((n, i) => `<div class="${i < k ? 'done' : i === k ? 'now' : ''}">${ic(STEPIC[i])}<span>${n}</span></div>`).join('')}</div>`; }
 function allPhotos(s) {
   const a = s.photos.map(p => ({ name: p.name, url: p.url, t: p.t, who: p.who }));
@@ -351,7 +356,8 @@ function scanForm(fn) {
 }
 
 /* =================== OFİS =================== */
-const blankDraft = () => ({ plate: '', vtype: 'tir', loaderId: (st.users.find(u => u.role === 'yuklemeci' && u.active) || {}).id, seal: '', tare: '', info: { priority: 'NORMAL', apptType: 'CANLI', loadSide: 'ARKA' }, orders: [{ no: '', customer: '', lines: [{ pid: st.products[0].id, qty: 1 }] }] });
+const firstPid = () => (st.products.find(p => !p.inactive) || st.products[0]).id;
+const blankDraft = () => ({ plate: '', vtype: 'tir', loaderId: (st.users.find(u => u.role === 'yuklemeci' && u.active) || {}).id, seal: '', tare: '', info: { priority: 'NORMAL', apptType: 'CANLI', loadSide: 'ARKA' }, orders: [{ no: '', customer: '', lines: [{ pid: firstPid(), qty: 1 }] }] });
 /* ---- araç ataması ek bilgileri (WMS alanları) ----
    path: bilgi nesnesinin JS yolu (ör. 'ui.draft.info'); rr: seçim/kutucuk değişince çağrılan yeniden çizim */
 const todayTR = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
@@ -393,8 +399,8 @@ function orderDetails(o, path, rr, key, lines) {
     <div class="osec-b">${groups}${ls}</div></details>`;
 }
 const cleanOrdersC = orders => (orders || []).map(o => Object.assign(cleanOrderInfo(o), { no: norm(o.no || ''), lines: (o.lines || []).map(l => Object.assign({ pid: l.pid }, cleanLineInfo(l))) }));
-function orderChecks(orders) {
-  const c = validateOrders(cleanOrdersC(orders), { today: todayTR(), products: st.products });
+function orderChecks(orders, info) {
+  const c = validateOrders(cleanOrdersC(orders), { today: todayTR(), products: st.products, info: info && cleanInfo(info) });
   return c.errors.length || c.warnings.length ? `<div class="flash ${c.errors.length ? 'err' : 'warn'}" style="margin:6px 0 12px">${[...c.errors, ...c.warnings.map(w => '⚠ ' + w)].map(esc).join('<br>')}</div>` : '';
 }
 // Okunur değer
@@ -461,15 +467,15 @@ function vOffice() {
       <div class="grid g3"><div><label>Sipariş no</label><input value="${esc(o.no)}" oninput="ui.draft.orders[${i}].no=this.value" placeholder="SIP-2001"></div>
       <div><label>Müşteri</label><input value="${esc(o.customer)}" oninput="ui.draft.orders[${i}].customer=this.value"></div>
       <div style="display:flex;align-items:flex-end;justify-content:flex-end">${d.orders.length > 1 ? `<button class="btn sm" onclick="ui.draft.orders.splice(${i},1);render()">Siparişi kaldır</button>` : ''}</div></div>
-      ${o.lines.map((l, j) => `<div class="line"><select ${l.ssccs ? 'disabled' : ''} onchange="ui.draft.orders[${i}].lines[${j}].pid=this.value;render()" aria-label="Ürün">${st.products.map(p => `<option value="${p.id}" ${l.pid === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.l}×${p.w}×${p.h} cm · ${p.kg} kg${p.adr ? ' · ADR' : ''}${p.fragile ? ' · kırılgan' : ''}</option>`).join('')}</select>
+      ${o.lines.map((l, j) => `<div class="line"><select ${l.ssccs ? 'disabled' : ''} onchange="ui.draft.orders[${i}].lines[${j}].pid=this.value;render()" aria-label="Ürün">${st.products.filter(p => !p.inactive || p.id === l.pid).map(p => `<option value="${p.id}" ${l.pid === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.l}×${p.w}×${p.h} cm · ${p.kg} kg${p.adr ? ' · ADR' : ''}${p.fragile ? ' · kırılgan' : ''}</option>`).join('')}</select>
         <input type="number" min="1" value="${l.qty}" ${l.ssccs ? `disabled title="${l.ssccs.length} SSCC dosyadan geldi"` : ''} oninput="ui.draft.orders[${i}].lines[${j}].qty=+this.value" aria-label="Adet">
-        <button class="btn sm" onclick="const L=ui.draft.orders[${i}].lines;L.splice(${j},1);if(!L.length)L.push({pid:st.products[0].id,qty:1});render()" aria-label="Satırı sil">✕</button></div>`).join('')}
-      <button class="btn sm ghost" style="margin-top:8px" onclick="ui.draft.orders[${i}].lines.push({pid:st.products[0].id,qty:1});render()">+ Ürün satırı</button>
+        <button class="btn sm" onclick="const L=ui.draft.orders[${i}].lines;L.splice(${j},1);if(!L.length)L.push({pid:firstPid(),qty:1});render()" aria-label="Satırı sil">✕</button></div>`).join('')}
+      <button class="btn sm ghost" style="margin-top:8px" onclick="ui.draft.orders[${i}].lines.push({pid:firstPid(),qty:1});render()">+ Ürün satırı</button>
       ${orderDetails(o, `ui.draft.orders[${i}]`, 'render()', 'do' + i, o.lines)}
     </div>`).join('')}
-    ${orderChecks(d.orders)}
+    ${orderChecks(d.orders, d.info)}
     <div class="row" style="justify-content:space-between">
-      <button class="btn" onclick="ui.draft.orders.push({no:'',customer:'',lines:[{pid:st.products[0].id,qty:1}]});render()">+ Sipariş ekle</button>
+      <button class="btn" onclick="ui.draft.orders.push({no:'',customer:'',lines:[{pid:firstPid(),qty:1}]});render()">+ Sipariş ekle</button>
       <div class="row"><button class="btn" onclick="previewDraft()">Yükleme planını önizle</button><button class="btn primary" onclick="createShipment()">Aracı ata</button></div>
     </div>
     ${ui.draftErr ? `<div class="flash err" style="margin-top:14px">${ui.draftErr.map(esc).join('<br>')}</div>` : ''}
@@ -477,23 +483,11 @@ function vOffice() {
   </div>
 
   <div class="card">
-    <div class="card-h"><h2>Ürün Kartları</h2><div class="row"><span class="muted">${st.products.length} ürün</span><button class="btn sm" onclick="importProductsUI()">${ic('excel-ice-aktar')}Excel/CSV'den ürün al</button><button class="btn sm ghost" onclick="templateProducts()">Şablon</button></div></div>
-    <div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>Stok kodu</th><th>Ürün</th><th>Ölçü (cm)</th><th>Ağırlık</th><th>Özellik</th></tr></thead><tbody>
-    ${st.products.map(p => `<tr><td>${esc(p.sku) || `<span class="muted">${p.id}</span>`}</td><td>${esc(p.name)}</td><td>${p.l}×${p.w}×${p.h}</td><td>${fmt(p.kg)} kg</td><td>${tags(p) || '<span class="muted">—</span>'}</td></tr>`).join('')}
+    <div class="card-h"><h2>Ürün Kartları</h2><div class="row"><span class="muted">${st.products.length} ürün</span><button class="btn sm primary" onclick="productModal(null)">+ Yeni ürün</button><button class="btn sm" onclick="importProductsUI()">${ic('excel-ice-aktar')}Excel/CSV'den ürün al</button><button class="btn sm ghost" onclick="templateProducts()">Şablon</button></div></div>
+    <input type="search" placeholder="Ürün ara: ad, stok kodu, barkod, marka, kategori" value="${esc(ui.pq || '')}" oninput="ui.pq=this.value;$('#ptb').innerHTML=productRows()" style="margin-bottom:10px">
+    <div class="tbl" style="max-height:460px;overflow:auto"><table><thead><tr><th>Stok kodu</th><th>Ürün</th><th>Barkod</th><th>Ölçü (cm)</th><th>Ağırlık</th><th>Paket / palet</th><th>Özellik</th><th></th></tr></thead><tbody id="ptb">
+    ${productRows()}
     </tbody></table></div>
-    <h3 style="margin:16px 0 8px">Yeni ürün</h3>
-    <form onsubmit="event.preventDefault();addProduct(this)">
-    <div class="grid g4">
-      <div><label>Stok kodu · Ad</label><div class="row" style="flex-wrap:nowrap"><input name="sku" placeholder="Kod" style="max-width:110px"><input name="name" placeholder="Ürün adı" required></div></div>
-      <div><label>Boy × En × Yükseklik (cm)</label><div class="row" style="flex-wrap:nowrap"><input name="l" type="number" placeholder="120" required><input name="w" type="number" placeholder="80" required><input name="h" type="number" placeholder="100" required></div></div>
-      <div><label>Ağırlık (kg)</label><input name="kg" type="number" step="0.1" required></div>
-      <div><label>ADR sınıfı (yoksa boş)</label><input name="adr" placeholder="ör. 3"></div>
-    </div>
-    <div class="row" style="margin-top:10px;justify-content:space-between">
-      <div class="row"><label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" name="stack" style="width:auto" checked> İstiflenebilir</label>
-      <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" name="fragile" style="width:auto"> Kırılgan</label></div>
-      <button class="btn">Ürünü ekle</button>
-    </div></form>
   </div>
 
   ${gs1Card()}
@@ -547,10 +541,45 @@ async function createShipment() {
     toast(`${norm(ui.draft.plate)} atandı.`); ui.draft = blankDraft(); ui.preview = null; ui.draftErr = null; await refresh();
   } catch (e) {}
 }
-async function addProduct(f) {
-  const v = n => f[n].value;
-  try { const r = await api('POST', '/api/products', { sku: v('sku'), name: v('name'), l: v('l'), w: v('w'), h: v('h'), kg: v('kg'), adr: v('adr'), stack: f.stack.checked, fragile: f.fragile.checked });
-    if (r.errors) return toast(r.errors.join(' ')); toast('Ürün eklendi'); await refresh(); } catch (e) {}
+/* ---- ürün kartları ---- */
+function productRows() {
+  const q = (ui.pq || '').trim().toLocaleLowerCase('tr-TR');
+  const list = st.products.filter(p => !q || [p.name, p.sku, p.gtin, p.gtinCase, p.brand, p.category, p.supplier].some(v => v && String(v).toLocaleLowerCase('tr-TR').includes(q)));
+  return list.slice(0, 300).map(p => { const pq = palletQty(p);
+    return `<tr${p.inactive ? ' class="dim"' : ''}><td>${esc(p.sku) || `<span class="muted">${p.id}</span>`}</td><td>${esc(p.name)}${p.brand || p.category ? `<br><small class="muted">${esc([p.brand, p.category].filter(Boolean).join(' · '))}</small>` : ''}</td>
+    <td class="mono"><small>${esc(p.gtin || '') || '<span class="muted">—</span>'}</small></td><td>${fmt(p.l)}×${fmt(p.w)}×${fmt(p.h)}</td><td>${fmt(p.kg)} kg</td>
+    <td><small>${p.unitsPerCase ? `${p.unitsPerCase} ad/koli` : ''}${p.casesPerLayer && p.layersPerPallet ? `${p.unitsPerCase ? '<br>' : ''}${p.casesPerLayer}×${p.layersPerPallet} koli${pq ? ` = ${fmt(pq)} ${p.unitsPerCase ? 'adet' : 'koli'}` : ''}` : ''}${!p.unitsPerCase && !p.casesPerLayer ? '<span class="muted">—</span>' : ''}</small></td>
+    <td>${tags(p) || '<span class="muted">—</span>'}</td><td><button class="btn sm" onclick="productModal(${J(p.id)})">Düzenle</button></td></tr>`; }).join('')
+    + (list.length > 300 ? `<tr><td colspan="8" class="muted">… ${list.length - 300} ürün daha; aramayı daraltın.</td></tr>` : '') + (!list.length ? '<tr><td colspan="8" class="muted">Ürün bulunamadı.</td></tr>' : '');
+}
+function productModal(id, keep) {
+  const ex = id ? st.products.find(p => p.id === id) : null;
+  if (!keep || !ui.tmp.pf || ui.tmp.pf._id !== id) ui.tmp.pf = Object.assign(ex ? JSON.parse(JSON.stringify(ex)) : { stack: true, uom: 'ADET', rotation: 'FIFO' }, { _id: id });
+  const f = ui.tmp.pf, m = $('#modal'), top = m.hidden ? 0 : m.scrollTop, c = cleanProduct(f);
+  const chk = validateProduct(c, st.products.filter(p => p !== ex));
+  ui.open = ui.open || {};
+  const used = ex ? st.shipments.filter(s => s.units.some(u => u.pid === ex.id)).length : 0;
+  openModal(`<div class="card-h"><h2>${ex ? esc(ex.name) + ' · ürün kartı' : 'Yeni ürün kartı'}</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
+  ${used ? `<p class="muted" style="margin-top:0">Bu ürün ${used} araçta kullanılıyor. Ölçü ve istif değişiklikleri yalnızca yüklemesi başlamamış araçların planını etkiler.</p>` : ''}
+  <form onsubmit="event.preventDefault();saveProduct()">
+  ${Object.entries(PRODUCT_GROUPS).map(([g, name]) => { const fs = PRODUCT_FIELDS.filter(x => x.g === g && (!x.when || x.when(c))), key = 'p:' + g;
+    const n = fs.filter(x => c[x.k] != null && c[x.k] !== false && c[x.k] !== '').length, open = ui.open[key] ?? (['kimlik', 'olcu', 'istif'].includes(g) || (n > 0 && g !== 'kimlik'));
+    return `<details class="isec" ${open ? 'open' : ''} ontoggle="ui.open[${J(key)}]=this.open"><summary><b>${esc(name)}</b><span class="muted">${n ? `${n} alan dolu` : 'isteğe bağlı'}</span></summary>
+      <div class="grid g4">${fs.map(x => `<div${wideF(x) || x.k === 'name' ? ' class="span2"' : ''}>${infoInput(x.req ? Object.assign({}, x, { l: x.l + ' *' }) : x, f[x.k], 'ui.tmp.pf', `productModal(${J(id)},true)`)}</div>`).join('')}</div></details>`; }).join('')}
+  ${palletQty(c) ? `<p class="muted">Tam palet: ${c.casesPerLayer} koli × ${c.layersPerPallet} kat = <b>${fmt(palletQty(c))} ${c.unitsPerCase ? 'adet' : 'koli'}</b></p>` : ''}
+  ${chk.errors.length || chk.warnings.length ? `<div class="flash ${chk.errors.length ? 'err' : 'warn'}">${[...chk.errors, ...chk.warnings.map(w => '⚠ ' + w)].map(esc).join('<br>')}</div>` : ''}
+  <div id="pfErr"></div>
+  <div class="row" style="justify-content:space-between;margin-top:12px"><small class="muted">* zorunlu. Uyarılar kaydı engellemez.</small><button class="btn primary">${ex ? 'Kaydet' : 'Ürünü ekle'}</button></div>
+  </form>`);
+  if (keep) m.scrollTop = top;
+}
+async function saveProduct() {
+  const f = ui.tmp.pf; if (!f) return;
+  try {
+    const r = await api('POST', f._id ? '/api/products/' + f._id : '/api/products', f);
+    if (r.errors) { $('#pfErr').innerHTML = `<div class="flash err">${r.errors.map(esc).join('<br>')}</div>`; return; }
+    const name = f.name; ui.tmp.pf = null; closeModal(); toast(`${name} ${f._id ? 'güncellendi' : 'eklendi'}.`); await refresh();
+  } catch (e) {}
 }
 async function addUser(f) {
   try { const r = await api('POST', '/api/users', { name: f.name.value, role: f.role.value, pin: f.pin.value });
@@ -640,7 +669,7 @@ function editShipment(id, keep) {
   ${infoSections(e.info, 'ui.tmp.ed.info', `editShipment(${J(id)},true)`, { plate: e.plate !== s.plate ? e.plate : '', seal: e.seal, adr: draftAdr(s.orders) })}
   <h3 style="margin:16px 0 8px">Sipariş bilgileri</h3>
   ${s.orders.map(o => `<div class="order-box"><b>${esc(o.no)}</b> · ${esc(o.customer)}${orderDetails(e.orderInfo[o.no], `ui.tmp.ed.orderInfo[${J(o.no)}]`, `editShipment(${J(id)},true)`, 'eo' + o.no, o.lines)}</div>`).join('')}
-  ${orderChecks(s.orders.map(o => Object.assign({}, e.orderInfo[o.no], { no: o.no, lines: o.lines.map((l, j) => Object.assign({ pid: l.pid }, e.orderInfo[o.no].lines[j])) })))}
+  ${orderChecks(s.orders.map(o => Object.assign({}, e.orderInfo[o.no], { no: o.no, lines: o.lines.map((l, j) => Object.assign({ pid: l.pid }, e.orderInfo[o.no].lines[j])) })), e.info)}
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary">Kaydet</button></div>
   </form><p class="muted">Değişiklikler olay kaydına yazılır. Araç tipi küçülürse kapasite yeniden kontrol edilir.</p>`);
   if (keep) m.scrollTop = top;
@@ -860,6 +889,7 @@ function vForklift() {
     <div style="margin-top:4px"><b>${esc(cur.name)}</b> · ${esc(cur.order)}${cur.stop ? ` · <span class="tag t-st">${cur.stop}. durak</span>` : ''} · ${fmt(cur.kg)} kg ${tags(prod(cur.pid))}</div>
     <div class="instr"><div><small>Sıra (kabinden)</small><b>${cur.row}</b></div><div><small>Konum</small><b>${cur.side}</b></div><div><small>Kat</small><b>${cur.layer === 1 ? 'Taban' : cur.layer + '. kat'}</b></div><div><small>Yön</small><b style="font-size:15px">${cur.orient}</b></div></div>
     ${cur.layer > 1 ? `<div class="note w">Bu yük, aynı konumdaki ${cur.layer - 1}. kattaki yükün üzerine konacak.</div>` : ''}
+    ${prod(cur.pid).handlingNote ? `<div class="note w">📋 ${esc(prod(cur.pid).handlingNote)}</div>` : ''}
     ${cur.adr ? '<div class="note w">⚠ ADR’li yük: üzerine yük koymayın, sızıntı ve hasar kontrolü yapın.</div>' : ''}
     ${cur.fragile ? '<div class="note w">Kırılgan: dikkatli taşıyın, üzerine yük konmayacak.</div>' : ''}
     <div style="margin-top:12px">${scanForm('flScan')}</div>
