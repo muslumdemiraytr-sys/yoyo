@@ -552,7 +552,11 @@ function closeModal() { const m = $('#modal'); if (m._stream) { m._stream.getTra
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 /* üstten plan: kapı solda, kabin sağda */
-function planSVG(s, plan, curCode) {
+// Dar ekranda plan dikey çizilir: kabin üstte, kapı (forkliftin girdiği yer) altta, sol/sağ kapıdan bakıldığı gibi.
+const narrow = () => matchMedia('(max-width:560px)').matches;
+matchMedia('(max-width:560px)').addEventListener('change', () => { if (st && $('#app').dataset.view !== 'login') safeRender(); });
+function planSVG(s, plan, curCode, flat) {
+  if (!flat && narrow()) return planSVGv(s, plan, curCode);
   const vt = VT[s.vtype], door = 50, cab = 70, pad = 10, oy = 34;
   const Wv = pad + door + vt.L + cab + pad, Hv = oy + vt.W + 40, ox = pad + door;
   const loaded = new Set((s.units || []).filter(u => u.loaded).map(u => u.code));
@@ -567,6 +571,30 @@ function planSVG(s, plan, curCode) {
     const cls = isCur ? 'cur' : n === tot ? 'done' : n ? 'part' : 'todo';
     const x = ox + (vt.L - sk.x - sk.dl), y = oy + sk.y;
     g += `<g class="st ${cls}${sk.adr ? ' adr' : ''}"><rect x="${x + 3}" y="${y + 3}" width="${sk.dl - 6}" height="${sk.dw - 6}" rx="6"/><text x="${x + sk.dl / 2}" y="${y + sk.dw / 2}">${isCur ? 'K' + (sk.codes.indexOf(curCode) + 1) : n + '/' + tot}${sk.adr ? ' ⚠' : ''}</text></g>`;
+  });
+  return g + '</svg>';
+}
+function planSVGv(s, plan, curCode) {
+  const vt = VT[s.vtype], pad = 12, cab = 64, gap = 10;
+  // yükün bitmediği boş taban kırpılır (en az %35'i gösterilir), böylece yük daha büyük görünür
+  const used = plan.stacks.reduce((m, k) => Math.max(m, k.x + k.dl), 0), L = Math.min(vt.L, Math.max(used + 90, Math.round(vt.L * .35))), cut = vt.L - L > 60;
+  const LL = cut ? L : vt.L, fs = Math.max(24, Math.round(LL / 34)), top = pad + fs + 8, door = fs + 22 + (cut ? fs + 10 : 0);
+  const ox = pad, oy = top + cab + gap, Wv = pad * 2 + vt.W, Hv = oy + LL + door;
+  const loaded = new Set((s.units || []).filter(u => u.loaded).map(u => u.code));
+  let g = `<svg class="plan v" viewBox="0 0 ${Wv} ${Hv}" role="img" aria-label="Araç yükleme planı, üstten görünüm">`;
+  g += `<text class="lbl" x="${ox}" y="${pad + fs}" style="font-size:${fs}px">← SOL</text><text class="lbl" x="${ox + vt.W}" y="${pad + fs}" text-anchor="end" style="font-size:${fs}px">SAĞ →</text>`;
+  g += `<rect class="cab" x="${ox + 22}" y="${top}" width="${vt.W - 44}" height="${cab}" rx="18"/>`;
+  g += `<text class="lbl cabl" x="${ox + vt.W / 2}" y="${top + cab / 2}" text-anchor="middle" dominant-baseline="middle" style="font-size:${Math.min(fs, 30)}px">KABİN</text>`;
+  g += cut ? `<path class="cargo" d="M${ox} ${oy + LL}V${oy + 8}q0-8 8-8H${ox + vt.W - 8}q8 0 8 8V${oy + LL}"/><path class="cut" d="M${ox} ${oy + LL}h${vt.W}"/>`
+    + `<text class="lbl" x="${ox + vt.W / 2}" y="${oy + LL + fs + 6}" text-anchor="middle" style="font-size:${Math.round(fs * .8)}px">+${fmt((vt.L - LL) / 100)} m boş</text>`
+    : `<rect class="cargo" x="${ox}" y="${oy}" width="${vt.W}" height="${vt.L}" rx="8"/>`;
+  g += `<text class="lbl" x="${ox + vt.W / 2}" y="${oy + LL + door - 8}" text-anchor="middle" style="font-size:${fs}px">KAPI</text>`;
+  plan.stacks.forEach(sk => {
+    const n = sk.codes.filter(c => loaded.has(c)).length, tot = sk.codes.length, isCur = curCode && sk.codes.includes(curCode);
+    const cls = isCur ? 'cur' : n === tot ? 'done' : n ? 'part' : 'todo';
+    // yatay çizimde kabin sağda, üst kenar sol; dikeyde kabin üstte, sol kenar solda
+    const x = ox + sk.y, y = oy + sk.x, w = sk.dw, h = sk.dl, tf = Math.max(20, Math.min(w, h) * .3);
+    g += `<g class="st ${cls}${sk.adr ? ' adr' : ''}"><rect x="${x + 4}" y="${y + 4}" width="${w - 8}" height="${h - 8}" rx="8"/><text x="${x + w / 2}" y="${y + h / 2}" style="font-size:${tf}px">${isCur ? 'K' + (sk.codes.indexOf(curCode) + 1) : n + '/' + tot}${sk.adr ? ' ⚠' : ''}</text></g>`;
   });
   return g + '</svg>';
 }
@@ -1066,7 +1094,7 @@ ${row('Takılan mühür', s.sealCheck ? `<b>${esc(s.sealCheck.no)}</b> · ${fdt(
 
 <h2>Yükleme planı</h2>
 <div class="kpis"><div><small>Taban doluluğu</small><b>${pct(p.stats.floor)}</b></div><div><small>Hacim doluluğu</small><b>${pct(p.stats.volume)}</b></div><div><small>Toplam ağırlık</small><b>${fmt(p.stats.totalKg)} kg</b></div><div><small>Kullanılan boy</small><b>${fmt(p.stats.loadLen / 100)} m</b></div></div>
-${planSVG(s, p, null)}
+${planSVG(s, p, null, true)}
 
 <h2>Birim listesi</h2><table><thead><tr><th>#</th><th>Kod / SSCC</th><th>Ürün</th><th>Sipariş</th><th>Konum</th><th>Okutma</th><th>Yükleme</th></tr></thead><tbody>
 ${s.units.map((u, i) => { const q = pos.get(u.code);
