@@ -30,6 +30,10 @@
     if (/^\d{18}$/.test(c) && isSSCC(c)) return c;
     return norm(s);
   }
+  // Araçta kalan (ofisin çıkarmadığı) birimler ve kararı bekleyen sorunlar
+  const live = s => s.units.filter(u => !u.removed);
+  const openIssues = s => s.units.filter(u => u.issue && !u.removed);
+  const ISSUE = { hasarli: 'Hasarlı', eksik: 'Eksik / bulunamadı', diger: 'Diğer' };
   const ssccText = c => c ? `(00) ${c[0]} ${c.slice(1, 17)} ${c[17]}` : '';
 
   function pendingPhoto(s) {
@@ -46,6 +50,7 @@
      - ADR'li ürünler istiflenmez, kapı tarafına alınır
      - Taban satır satır, en verimli yön seçilerek doldurulur */
   function makePlan(units, products, vtype) {
+    units = units.filter(u => !u.removed); // ofisin çıkardığı birimler plana girmez
     const vt = VT[vtype];
     const P = id => products.find(p => p.id === id) || { name: '?', l: 0, w: 0, h: 0, kg: 0 };
     const items = units.map(u => Object.assign({}, P(u.pid), { code: u.code, pid: u.pid, order: u.order }));
@@ -110,6 +115,6 @@
     };
   }
 
-  const E = { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText };
+  const E = { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE };
   if (typeof module !== 'undefined' && module.exports) module.exports = E; else root.YE = E;
 })(this);

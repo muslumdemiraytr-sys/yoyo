@@ -1,6 +1,6 @@
 /* YOYO – istemci uygulaması (ofis / yüklemeci / forklift) */
 'use strict';
-const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, ssccText } = YE;
+const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, ssccText, live, openIssues, ISSUE } = YE;
 const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır'];
 const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6 };
 const ROLE = { ofis: 'Ofis', yuklemeci: 'Yüklemeci', forklift: 'Forklift Operatörü' };
@@ -27,8 +27,15 @@ async function api(method, url, data) {
   if (!r.ok) { toast(j.error || 'İstek başarısız'); throw new Error(j.error || r.status); }
   return j;
 }
+let seenIssues = null; // ofis: yeni saha sorunlarını bildirmek için
 async function refresh() {
   st = await api('GET', '/api/state');
+  if (st.me.role === 'ofis') {
+    const now = new Set(st.shipments.flatMap(s => openIssues(s).map(u => s.id + '|' + u.code)));
+    if (seenIssues) { const fresh = st.shipments.flatMap(s => openIssues(s).filter(u => !seenIssues.has(s.id + '|' + u.code)).map(u => `${s.plate} · ${u.code} (${ISSUE[u.issue.type]})`));
+      if (fresh.length) { toast('⚠ Sahadan sorun bildirildi: ' + fresh.join(', ')); feedback('warn'); } }
+    seenIssues = now;
+  }
   if (!ui.tab || !TABS[st.me.role].some(t => t[0] === ui.tab)) ui.tab = TABS[st.me.role][0][0];
   safeRender();
 }
@@ -154,6 +161,8 @@ function allPhotos(s) {
   const a = s.photos.map(p => ({ name: p.name, url: p.url, t: p.t, who: p.who }));
   if (s.weigh) a.push({ name: 'Kantar', url: s.weigh.url, t: s.weigh.t, who: s.weigh.who });
   if (s.sealCheck) a.push({ name: 'Mühür ' + s.sealCheck.no, url: s.sealCheck.url, t: s.sealCheck.t, who: s.sealCheck.who });
+  s.units.forEach(u => [].concat(u.issue || [], u.issueClosed || []).forEach(i => { if (i.url) a.push({ name: `Sorun · ${u.code} · ${ISSUE[i.type]}`, url: i.url, t: i.t, who: i.who }); }));
+  (s.photosVoid || []).forEach(p => a.push({ name: `GEÇERSİZ · ${p.name}`, url: p.url, t: p.t, who: p.who }));
   return a;
 }
 function photoTile(p) { return `<div class="photo"><img loading="lazy" src="${esc(p.url)}" alt="${esc(p.name)}" onclick="viewPhoto(${J(p.url)},${J(p.name)})"><small><b>${esc(p.name)}</b><br>${fdt(p.t)} · ${esc(p.who)}</small></div>`; }
@@ -244,9 +253,9 @@ function vOffice() {
   <div class="card">
     <div class="card-h"><h2>Araçlar ve Sevkiyatlar</h2><span class="muted">${st.shipments.length} kayıt · canlı</span></div>
     ${list.length ? `<div class="tbl"><table><thead><tr><th>Plaka</th><th>Araç</th><th>Yüklemeci</th><th>Siparişler</th><th>Durum</th><th>İlerleme</th><th></th></tr></thead><tbody>
-    ${list.map(s => { const n = s.units.length, sc = s.units.filter(u => u.scanned).length, ld = s.units.filter(u => u.loaded).length, prep = s.status === 'ATANDI' || s.status === 'HAZIR';
+    ${list.map(s => { const L = live(s), n = L.length, sc = L.filter(u => u.scanned).length, ld = L.filter(u => u.loaded).length, prep = s.status === 'ATANDI' || s.status === 'HAZIR', oi = openIssues(s).length;
       return `<tr><td><b>${esc(s.plate)}</b></td><td>${VT[s.vtype].name}</td><td>${esc(s.loader)}</td><td>${s.orders.map(o => esc(o.no)).join(', ')}</td>
-      <td>${badge(s.status)}${s.errors ? ` <span class="tag t-fr">${s.errors} hata</span>` : ''}</td>
+      <td>${badge(s.status)}${oi ? ` <span class="tag t-adr" title="Ofis kararı bekliyor">⚠ ${oi} sorun</span>` : ''}${s.errors ? ` <span class="tag t-fr">${s.errors} hata</span>` : ''}</td>
       <td><small>${prep ? 'Doğrulama' : 'Yükleme'} ${prep ? sc : ld}/${n}</small>${bar(prep ? sc : ld, n, s.status === 'SEVK')}</td>
       <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button><button class="btn sm" onclick="printLabels(${J(s.id)})">Etiket</button></div></td></tr>`; }).join('')}
     </tbody></table></div>` : '<div class="empty">Henüz araç ataması yok.</div>'}
@@ -374,9 +383,10 @@ function detail(id) {
   const s = byId(id); if (!s) return;
   const p = s.plan || makePlan(s.units, st.products, s.vtype);
   openModal(`<div class="card-h"><div><h2>${esc(s.plate)} · ${VT[s.vtype].name}</h2><small>${esc(s.loader)} · Mühür ${esc(s.seal)} · Dara ${fmt(s.tare)} kg</small></div><div class="row">${badge(s.status)}<button class="btn" onclick="closeModal()">Kapat</button></div></div>
-  ${stepper(s)}
+  ${stepper(s)}${issuePanel(s)}${officeTools(s)}
   <div class="grid g2">
-    <div class="sub"><h3>Siparişler</h3>${s.orders.map(o => `<p style="margin:8px 0 4px"><b>${esc(o.no)}</b> · ${esc(o.customer)}</p><small>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join(' · ')}</small>`).join('')}</div>
+    <div class="sub"><h3>Siparişler</h3>${s.orders.map(o => { const rm = s.units.filter(u => u.order === o.no && u.removed).length;
+      return `<p style="margin:8px 0 4px"><b>${esc(o.no)}</b> · ${esc(o.customer)}${['ATANDI', 'HAZIR'].includes(s.status) && s.orders.length > 1 ? ` <button class="btn sm ghost" onclick="dropOrder(${J(s.id)},${J(o.no)})">Siparişi araçtan çıkar</button>` : ''}</p><small>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join(' · ')}${rm ? ` · <b style="color:var(--err)">${rm} birim çıkarıldı</b>` : ''}</small>`; }).join('')}</div>
     <div class="sub"><h3>Zaman çizelgesi</h3><table><tbody>
       <tr><td>Atama</td><td>${fdt(s.times.created)}</td></tr><tr><td>Doğrulama tamam</td><td>${fdt(s.times.prepDone)}</td></tr>
       <tr><td>Yükleme başladı</td><td>${fdt(s.times.loadStart)}</td></tr><tr><td>Yükleme bitti</td><td>${fdt(s.times.loadDone)}</td></tr>
@@ -393,13 +403,82 @@ function detail(id) {
     <button class="btn" onclick="delShipment(${J(s.id)},${J(s.plate)})">Kaydı sil</button>
     <button class="btn primary" onclick="printLabels(${J(s.id)})">Barkod etiketlerini yazdır</button></div>`);
 }
+/* ---------- istisnalar ---------- */
+function issuePanel(s) {
+  const oi = openIssues(s), rm = s.units.filter(u => u.removed);
+  if (!oi.length && !rm.length) return '';
+  return `<div class="sub" style="margin:14px 0;border-left:4px solid var(--warn)"><h3 style="margin-top:0">Sorunlar</h3>
+    ${oi.map(u => `<div class="row" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)">
+      <div><b>${esc(u.code)}</b> · ${esc(prod(u.pid).name)} · <span class="tag t-adr">${ISSUE[u.issue.type]}</span><br><small>${esc(u.issue.who)} · ${fdt(u.issue.t)}${u.issue.note ? ' · ' + esc(u.issue.note) : ''}</small>
+      ${u.issue.url ? `<br><a href="#" onclick="event.preventDefault();viewPhoto(${J(u.issue.url)},'Sorun fotoğrafı')">Fotoğrafı gör</a>` : ''}</div>
+      <div class="row"><button class="btn sm" onclick="resolveIssue(${J(s.id)},${J(u.code)},'ok')">Sorun giderildi · devam</button><button class="btn sm primary" onclick="resolveIssue(${J(s.id)},${J(u.code)},'remove')">Araçtan çıkar</button></div></div>`).join('')}
+    ${rm.length ? `<p class="muted" style="margin:10px 0 0">Çıkarılan birimler: ${rm.map(u => `<b>${esc(u.code)}</b> (${esc(u.removed.reason)})`).join(', ')}</p>` : ''}</div>`;
+}
+function officeTools(s) {
+  if (['ATANDI', 'HAZIR'].includes(s.status)) return `<div class="row" style="margin:10px 0"><button class="btn sm" onclick="editShipment(${J(s.id)})">Araç bilgilerini düzenle</button></div>`;
+  if (s.status === 'YUKLENIYOR') return `<div class="row" style="margin:10px 0"><button class="btn sm" onclick="resetLoading(${J(s.id)},${J(s.plate)})">Yüklemeyi geri al (araç değişikliği vb.)</button></div>`;
+  return '';
+}
+async function officeAct(id, action, data) {
+  try { const r = await api('POST', `/api/shipments/${id}/${action}`, data); const f = r.flash || {}; toast(f.msg || 'Tamam'); await refresh(); if (f.type !== 'err' && $('#modal') && !$('#modal').hidden) detail(id); return f; } catch (e) {}
+}
+function resolveIssue(id, code, decision) {
+  const note = prompt(decision === 'remove' ? `${code} araçtan çıkarılacak; bu araçla gitmeyecek. Not (isteğe bağlı):` : `${code} için devam kararı. Yükleme öncesindeyse palet yeniden okutulacak. Not (isteğe bağlı):`, '');
+  if (note === null) return; officeAct(id, 'resolve', { code, decision, note });
+}
+function dropOrder(id, no) { if (confirm(`${no} siparişi ve tüm birimleri bu araçtan çıkarılsın mı?`)) officeAct(id, 'dropOrder', { no }); }
+function resetLoading(id, plate) {
+  const reason = prompt(`${plate} için yükleme geri alınacak. Yerleştirilen yükler boşaltılmalı; fotoğraflar "geçersiz" olarak arşivlenir.\nGerekçe (ör. araç arızalandı, araç değişti):`, '');
+  if (reason === null) return; if (!reason.trim()) return toast('Gerekçe zorunlu.'); officeAct(id, 'reset', { reason });
+}
+function editShipment(id) {
+  const s = byId(id), loaders = st.users.filter(u => u.role === 'yuklemeci' && u.active);
+  openModal(`<div class="card-h"><h2>${esc(s.plate)} · düzenle</h2><button class="btn" onclick="detail(${J(id)})">Vazgeç</button></div>
+  <form class="grid g2" onsubmit="event.preventDefault();saveEdit(${J(id)},this)">
+    <div><label>Plaka</label><input name="plate" value="${esc(s.plate)}" required></div>
+    <div><label>Araç tipi</label><select name="vtype">${Object.entries(VT).map(([k, v]) => `<option value="${k}" ${s.vtype === k ? 'selected' : ''}>${v.name} · maks ${fmt(v.max)} kg</option>`).join('')}</select></div>
+    <div><label>Yüklemeci</label><select name="loaderId">${loaders.map(l => `<option value="${esc(l.id)}" ${s.loaderId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
+    <div><label>Mühür numarası</label><input name="seal" value="${esc(s.seal)}" required></div>
+    <div><label>Araç darası (kg)</label><input name="tare" type="number" value="${esc(s.tare)}"></div>
+    <div style="display:flex;align-items:flex-end"><button class="btn primary" style="width:100%">Kaydet</button></div>
+  </form><p class="muted">Değişiklikler olay kaydına yazılır. Araç tipi küçülürse kapasite yeniden kontrol edilir.</p>`);
+}
+async function saveEdit(id, f) {
+  const r = await officeAct(id, 'edit', { plate: f.plate.value, vtype: f.vtype.value, loaderId: f.loaderId.value, seal: f.seal.value, tare: f.tare.value });
+  if (r && r.type === 'err') return; detail(id);
+}
+// Saha: sorun bildir (code verilmezse birim seçtirilir)
+function reportIssue(id, code) {
+  const s = byId(id); ui.tmp.iphoto = null;
+  const opts = live(s).filter(u => !u.loaded && !u.issue);
+  openModal(`<div class="card-h"><h2>Sorun bildir · ${esc(s.plate)}</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
+  <form onsubmit="event.preventDefault();sendIssue(${J(id)},this)">
+    <label>Birim</label>${code ? `<input name="code" value="${esc(code)}" readonly>` : `<select name="code">${opts.map(u => `<option value="${esc(u.code)}">${esc(u.code)} · ${esc(prod(u.pid).name)}${u.scanned ? ' (okutuldu)' : ''}</option>`).join('')}</select>`}
+    <label style="margin-top:12px">Sorun</label><div class="row">${Object.entries(ISSUE).map(([k, v], i) => `<label class="row" style="margin:0;color:var(--ink)"><input type="radio" name="type" value="${k}" ${i ? '' : 'checked'} style="width:auto"> ${v}</label>`).join('')}</div>
+    <label style="margin-top:12px">Açıklama</label><input name="note" placeholder="ör. palet kırık, streç yırtık, rafta yok">
+    <div class="row" style="margin-top:12px;justify-content:space-between"><div class="row"><button type="button" class="btn sm" onclick="pickPhoto(d=>{ui.tmp.iphoto=d;document.getElementById('iph').textContent='✓ Fotoğraf eklendi'})">📷 Fotoğraf ekle</button><small id="iph" class="muted">isteğe bağlı</small></div>
+    <button class="btn primary">Ofise bildir</button></div>
+  </form>`);
+}
+async function sendIssue(id, f) {
+  const r = await api('POST', `/api/shipments/${id}/issue`, { code: f.code.value, type: f.type.value, note: f.note.value, photo: ui.tmp.iphoto }).catch(() => null);
+  if (!r) return; const fl = r.flash || {}; ui.flash = Object.assign({ id }, fl, { status: (byId(id) || {}).status }); feedback(fl.type);
+  if (fl.type === 'err') return toast(fl.msg);
+  ui.tmp.iphoto = null; closeModal(); toast(fl.msg); await refresh();
+}
+function issueBanner(s) {
+  const oi = openIssues(s); if (!oi.length) return '';
+  return `<div class="flash warn">⚠ Ofis kararı bekleniyor: ${oi.map(u => `<b>${esc(u.code)}</b> (${ISSUE[u.issue.type]})`).join(', ')}</div>`;
+}
+
 // SSCC'li birimlerde GS1-128 (AI 00) etiketi, diğerlerinde iç kod (Code 128) basılır
 function printLabels(id) {
   const s = byId(id), a = $('#printArea');
-  a.innerHTML = s.units.map((u, i) => { const p = prod(u.pid), o = s.orders.find(o => o.no === u.order) || {};
+  const units = live(s);
+  a.innerHTML = units.map((u, i) => { const p = prod(u.pid), o = s.orders.find(o => o.no === u.order) || {};
     return `<div class="label${u.sscc ? ' gs1' : ''}"><b>${esc(p.name)}</b> ${p.adr ? '[ADR ' + esc(p.adr) + ']' : ''} ${p.fragile ? '[KIRILGAN]' : ''}<br>${esc(u.order)} · ${esc(o.customer)}<br>Araç: ${esc(s.plate)} · ${p.kg} kg · ${p.l}×${p.w}×${p.h} cm · ${esc(u.code)}
       ${u.sscc ? `<div class="lbl-k">SSCC</div><div class="lbl-v">${esc(u.sscc)}</div>` : ''}<svg id="bc${i}"></svg><div style="text-align:center;font:bold 14px monospace">${esc(u.sscc ? ssccText(u.sscc) : u.code)}</div></div>`; }).join('');
-  if (window.JsBarcode) s.units.forEach((u, i) => { try {
+  if (window.JsBarcode) units.forEach((u, i) => { try {
     if (u.sscc) JsBarcode('#bc' + i, '00' + u.sscc, { format: 'CODE128', ean128: true, displayValue: false, height: 60, margin: 0 });
     else JsBarcode('#bc' + i, u.code, { format: 'CODE128', displayValue: false, height: 60, margin: 0 });
   } catch (e) {} });
@@ -412,28 +491,28 @@ function vLoader() {
   const mine = st.shipments;
   if (!mine.find(s => s.id === ui.shipSel)) { const a = mine.find(s => s.status !== 'SEVK') || mine[mine.length - 1]; ui.shipSel = a ? a.id : null; }
   const s = byId(ui.shipSel);
-  return `<div class="grid g3" style="margin-bottom:16px">${[...mine].reverse().map(x => `<div class="list-item ${x.id === ui.shipSel ? 'sel' : ''}" onclick="ui.shipSel=${J(x.id)};ui.flash=null;ui.tmp={};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name} · ${x.units.length} birim</small></div>${badge(x.status)}</div>`).join('') || '<div class="card empty">Size atanmış araç yok. Ofis atama yaptığında burada görünecek.</div>'}</div>
+  return `<div class="grid g3" style="margin-bottom:16px">${[...mine].reverse().map(x => `<div class="list-item ${x.id === ui.shipSel ? 'sel' : ''}" onclick="ui.shipSel=${J(x.id)};ui.flash=null;ui.tmp={};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name} · ${live(x).length} birim${openIssues(x).length ? ' · ⚠' : ''}</small></div>${badge(x.status)}</div>`).join('') || '<div class="card empty">Size atanmış araç yok. Ofis atama yaptığında burada görünecek.</div>'}</div>
   ${s ? loaderFlow(s) : ''}`;
 }
 function loaderFlow(s) {
-  const n = s.units.length; let body = '';
+  const L = live(s), n = L.length; let body = '';
   if (s.status === 'ATANDI' || s.status === 'HAZIR') {
-    const sc = s.units.filter(u => u.scanned).length, next = s.units.find(u => !u.scanned);
+    const sc = L.filter(u => u.scanned).length, next = L.find(u => !u.scanned && !u.issue);
     body = `<h3>1 · Hazırlık alanı barkod doğrulama</h3><p class="muted" style="margin-top:4px">Hazırlık alanındaki tüm yüklerin barkodunu okutun. Tüm ürünler doğrulanmadan yükleme başlatılamaz.</p>
-    ${flashHTML(s)}${s.status === 'ATANDI' ? scanForm('prepScan') : ''}
-    <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b>${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.sscc ? '(00)' + next.sscc : next.code)})">Demo: sıradaki barkodu okut</button>` : ''}</div>${bar(sc, n, sc === n)}
-    ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no); return `<div class="sub" style="margin-top:12px"><b>${esc(o.no)}</b> · ${esc(o.customer)} <small>(${us.filter(u => u.scanned).length}/${us.length})</small>
-      <div class="units">${us.map(u => `<span class="u ${u.scanned ? 'on' : ''}" title="${esc(prod(u.pid).name)}${u.sscc ? ' · SSCC ' + esc(u.sscc) : ''}">${u.scanned ? '✓ ' : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
-    <button class="btn accent lg" style="margin-top:16px" ${s.status === 'HAZIR' ? '' : 'disabled'} onclick="act(${J(s.id)},'start')">✓ Yükler Burada · yükleme planını başlat</button>`;
+    ${flashHTML(s)}${issueBanner(s)}${s.status === 'ATANDI' ? scanForm('prepScan') : ''}
+    <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b><div class="row">${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.sscc ? '(00)' + next.sscc : next.code)})">Demo: sıradaki barkodu okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)})">⚠ Sorun bildir</button></div></div>${bar(sc, n, sc === n)}
+    ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no); return `<div class="sub" style="margin-top:12px"><b>${esc(o.no)}</b> · ${esc(o.customer)} <small>(${us.filter(u => u.scanned && !u.removed).length}/${us.filter(u => !u.removed).length})</small>
+      <div class="units">${us.map(u => `<span class="u ${u.removed ? 'rm' : u.issue ? 'iss' : u.scanned ? 'on' : ''}" title="${esc(prod(u.pid).name)}${u.sscc ? ' · SSCC ' + esc(u.sscc) : ''}${u.removed ? ' · çıkarıldı' : u.issue ? ' · ' + ISSUE[u.issue.type] : ''}">${u.removed ? '✕ ' : u.issue ? '⚠ ' : u.scanned ? '✓ ' : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
+    <button class="btn accent lg" style="margin-top:16px" ${s.status === 'HAZIR' && !openIssues(s).length ? '' : 'disabled'} onclick="act(${J(s.id)},'start')">✓ Yükler Burada · yükleme planını başlat</button>`;
   } else if (s.status === 'YUKLENIYOR') {
-    const ld = s.units.filter(u => u.loaded).length, pp = pendingPhoto(s), done = s.step >= s.plan.seq.length;
-    body = `<h3>2 · Yükleme planına göre yükleme</h3>${flashHTML(s)}${pp ? photoPrompt(s, pp) : ''}
+    const ld = L.filter(u => u.loaded).length, pp = pendingPhoto(s), done = s.step >= s.plan.seq.length;
+    body = `<h3>2 · Yükleme planına göre yükleme</h3>${flashHTML(s)}${issueBanner(s)}${pp ? photoPrompt(s, pp) : ''}
     <div class="row" style="justify-content:space-between;margin:10px 0 6px"><b>${ld} / ${n} yerleştirildi</b><small>Forklift operatörü yönlendirmeyi kendi ekranında görür.</small></div>${bar(ld, n, done)}
     <div style="margin-top:12px">${planSVG(s, s.plan, (s.plan.seq[s.step] || {}).code)}</div>
     <div class="photos" style="margin-top:12px">${s.photos.map(photoTile).join('')}</div>
     <button class="btn ok lg" style="margin-top:16px" ${done && !pp ? '' : 'disabled'} onclick="act(${J(s.id)},'close')">Görevi kapat · araç kantara gidiyor</button>`;
   } else if (s.status === 'YUKLENDI') {
-    const exp = s.tare + s.units.reduce((a, u) => a + prod(u.pid).kg, 0);
+    const exp = s.tare + L.reduce((a, u) => a + prod(u.pid).kg, 0);
     body = `<h3>3 · Kantar</h3><p class="muted" style="margin-top:4px">Araç kantara çıktıktan sonra kantar fişindeki brüt ağırlığı girin ve fişin fotoğrafını çekin.</p>${flashHTML(s)}
     <div class="grid g3"><div><label>Kantar brüt ağırlık (kg)</label><input type="number" inputmode="numeric" value="${esc(ui.tmp.wkg || '')}" oninput="ui.tmp.wkg=this.value"></div>
     <div><label>Beklenen (dara + yük)</label><input disabled value="${fmt(exp)} kg"></div>
@@ -459,7 +538,7 @@ function vForklift() {
   const act_ = st.shipments.filter(s => s.status === 'YUKLENIYOR');
   if (!act_.find(s => s.id === ui.flSel)) ui.flSel = act_[0] ? act_[0].id : null;
   const s = byId(ui.flSel);
-  const head = `<div class="grid g3" style="margin-bottom:16px">${act_.map(x => `<div class="list-item ${x.id === ui.flSel ? 'sel' : ''}" onclick="ui.flSel=${J(x.id)};ui.flash=null;render()"><div><b>${esc(x.plate)}</b><br><small>${esc(x.loader)} · ${x.units.filter(u => u.loaded).length}/${x.units.length}</small></div>${badge(x.status)}</div>`).join('')}</div>`;
+  const head = `<div class="grid g3" style="margin-bottom:16px">${act_.map(x => `<div class="list-item ${x.id === ui.flSel ? 'sel' : ''}" onclick="ui.flSel=${J(x.id)};ui.flash=null;render()"><div><b>${esc(x.plate)}</b><br><small>${esc(x.loader)} · ${live(x).filter(u => u.loaded).length}/${live(x).length}</small></div>${badge(x.status)}</div>`).join('')}</div>`;
   if (!s) return head + `<div class="card empty">Şu anda yüklemesi başlatılmış araç yok.<br><small>Yüklemeci “Yükler Burada” onayını verdiğinde plan burada otomatik açılır.</small></div>`;
   const seq = s.plan.seq, cur = seq[s.step], pp = pendingPhoto(s), n = seq.length;
   let main;
@@ -473,9 +552,9 @@ function vForklift() {
     ${cur.adr ? '<div class="note w">⚠ ADR’li yük: üzerine yük koymayın, sızıntı ve hasar kontrolü yapın.</div>' : ''}
     ${cur.fragile ? '<div class="note w">Kırılgan: dikkatli taşıyın, üzerine yük konmayacak.</div>' : ''}
     <div style="margin-top:12px">${scanForm('flScan')}</div>
-    ${st.demo ? `<button class="btn sm ghost" style="margin-top:8px" onclick="flScan(${J(cur.code)})">Demo: doğru yükü okut</button>` : ''}`;
+    <div class="row" style="margin-top:8px">${st.demo ? `<button class="btn sm ghost" onclick="flScan(${J(cur.code)})">Demo: doğru yükü okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)},${J(cur.code)})">⚠ Bu yükte sorun var</button></div>`;
   return head + `<div class="card"><div class="card-h"><div><h2>${esc(s.plate)}</h2><small>${VT[s.vtype].name} · Yüklemeci: ${esc(s.loader)}</small></div><div style="min-width:160px">${bar(s.step, n)}</div></div>
-  ${flashHTML(s)}${main}<div style="margin-top:16px">${planSVG(s, s.plan, pp ? null : cur && cur.code)}</div>
+  ${flashHTML(s)}${issueBanner(s)}${main}<div style="margin-top:16px">${planSVG(s, s.plan, pp ? null : cur && cur.code)}</div>
   <div class="row muted" style="font-size:12px;margin-top:6px;gap:14px"><span>Lacivert: sıradaki</span><span>Açık yeşil: tamam</span><span>Sarı: kısmi istif</span><span>Kesikli: bekliyor</span><span>⚠ ADR</span></div></div>`;
 }
 function flScan(code) { if (norm(code) && ui.flSel) act(ui.flSel, 'place', { code }); }
