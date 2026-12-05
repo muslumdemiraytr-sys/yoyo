@@ -274,5 +274,21 @@
  "İnternet koparsa ne olur?": "What if the internet goes down?",
  "İstenen aşamalarda fotoğraf çeker": "Takes photos at the required stages",
  "“Yükler Burada” onayını verir": "Gives the “Loads are here” confirmation",
- "“Yükler Burada” ve yükleme planı": "“Loads are here” and the load plan"
+ "“Yükler Burada” ve yükleme planı": "“Loads are here” and the load plan",
+ "Depodan çıkan her araç": "Every vehicle leaving the warehouse",
+ "barkodla doğrulanır.": "is verified by barcode.",
+ "plana göre yüklenir.": "is loaded to plan.",
+ "kantarda tartılır.": "is weighed on the weighbridge.",
+ "mühürle kapanır.": "is sealed shut.",
+ "sevke hazır çıkar.": "leaves ready to ship.",
+ "Canlı önizleme": "Live preview",
+ "Bir aracın yolculuğu, baştan sona": "One vehicle's journey, start to finish",
+ "YOYO yükleme akışı animasyonu": "YOYO loading flow animation",
+ "canlı": "live",
+ "✓ Yükler Burada": "✓ Loads are here",
+ "✓ Sevke Hazır": "✓ Ready to Ship",
+ "Çok duraklı teslimat": "Multi-stop delivery",
+ "Soğuk zincir": "Cold chain",
+ "e-İrsaliye": "e-Waybill",
+ "Teslim raporu (PDF)": "Delivery report (PDF)"
 }
