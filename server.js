@@ -249,24 +249,35 @@ function validateNew(d) {
    Eşleştirme: önce stok kodu, yoksa ürün adı (büyük/küçük harf duyarsız). */
 const nextProductId = () => 'P' + (Math.max(0, ...db.products.map(x => +x.id.slice(1) || 0)) + 1);
 const nameKey = s => String(s || '').trim().toLocaleUpperCase('tr-TR').replace(/\s+/g, ' ');
+// Kısmi güncelleme: dosyada/formda bulunan alanlar uygulanır, olmayanlar korunur
+function mergeProduct(base, src) {
+  const c = E.cleanProduct(src), o = Object.assign({}, base);
+  for (const f of E.PRODUCT_FIELDS) if (Object.prototype.hasOwnProperty.call(src, f.k)) { if (c[f.k] === undefined) delete o[f.k]; else o[f.k] = c[f.k]; }
+  for (const f of E.PRODUCT_FIELDS) if (f.when && !f.when(o)) delete o[f.k];
+  if (!o.adr) o.adr = ''; o.stack = !!o.stack; o.fragile = !!o.fragile;
+  return o;
+}
 function importProducts(rows) {
-  const errors = [], plan = [], seenSku = new Set(), seenName = new Set();
+  const errors = [], plan = [], seenSku = new Set(), seenName = new Set(), seenG = new Set();
   rows.forEach((x, i) => {
+    if (!x || typeof x !== 'object') return;
     const line = `Satır ${+x.row || i + 2}`;
     const sku = String(x.sku || '').trim().toUpperCase().slice(0, 64), name = String(x.name || '').trim().slice(0, 120);
-    const l = +x.l, w = +x.w, h = +x.h, kg = +x.kg;
-    if (!name) return errors.push(`${line}: ürün adı boş.`);
-    if (!(l > 0 && l <= 1400 && w > 0 && w <= 260 && h > 0 && h <= 300)) return errors.push(`${line} (${name}): ölçüler geçersiz (boy ≤ 1400, en ≤ 260, yükseklik ≤ 300 cm olmalı).`);
-    if (!(kg > 0 && kg <= 30000)) return errors.push(`${line} (${name}): ağırlık geçersiz.`);
+    if (!name && !sku) return errors.push(`${line}: ürün adı boş.`);
     if (sku) { if (seenSku.has(sku)) return errors.push(`${line}: ${sku} stok kodu dosyada tekrar ediyor.`); seenSku.add(sku); }
     else { const k = nameKey(name); if (seenName.has(k)) return errors.push(`${line}: "${name}" dosyada tekrar ediyor (stok kodu ekleyin).`); seenName.add(k); }
     const ex = (sku && db.products.find(p => p.sku === sku)) || (!sku && db.products.find(p => nameKey(p.name) === nameKey(name))) || null;
-    plan.push({ ex, d: { sku: sku || (ex && ex.sku) || '', name, l, w, h, kg, stack: !!x.stack, fragile: !!x.fragile, adr: String(x.adr || '').trim().slice(0, 10) } });
+    const src = Object.assign({}, x); delete src.row; if (!name) delete src.name;
+    const d = mergeProduct(ex || { stack: true }, src);
+    for (const g of [d.gtin, d.gtinCase].filter(Boolean)) { if (seenG.has(g)) errors.push(`${line}: ${g} barkodu dosyada tekrar ediyor.`); seenG.add(g); }
+    const v = E.validateProduct(d, db.products.filter(p => p !== ex));
+    if (v.errors.length) return errors.push(`${line} (${d.name || sku}): ${v.errors.join(' ')}`);
+    plan.push({ ex, d });
   });
   if (errors.length) return { errors };
   let created = 0, updated = 0;
   for (const { ex, d } of plan) {
-    if (ex) { Object.assign(ex, d); updated++; }
+    if (ex) { for (const k of Object.keys(ex)) if (k !== 'id') delete ex[k]; Object.assign(ex, d, { id: ex.id }); updated++; }
     else { db.products.push(Object.assign({ id: nextProductId() }, d)); created++; }
   }
   return { errors, created, updated };
@@ -560,14 +571,24 @@ async function api(req, res, url) {
     await changed();
     return send(res, 200, { ok: true, created: r.created, updated: r.updated });
   }
-  if (p === '/api/products' && m === 'POST') {
-    const b = await body(req);
-    const n = String(b.name || '').trim(), l = +b.l, w = +b.w, h = +b.h, kg = +b.kg;
-    if (!n || !(l > 0 && w > 0 && h > 0 && kg > 0)) return send(res, 200, { errors: ['Ad, ölçüler ve ağırlık zorunlu.'] });
-    const sku = String(b.sku || '').trim().toUpperCase();
-    if (sku && db.products.some(x => x.sku === sku)) return send(res, 200, { errors: [`${sku} stok kodu başka bir üründe kayıtlı.`] });
-    db.products.push({ id: nextProductId(), sku, name: n, l, w, h, kg, stack: !!b.stack, fragile: !!b.fragile, adr: String(b.adr || '').trim() }); await changed();
-    return send(res, 200, { ok: true });
+  // Ürün kartı: ekle (POST /api/products) veya güncelle (POST /api/products/P3)
+  mm = /^\/api\/products(?:\/(P\d+))?$/.exec(p);
+  if (mm && m === 'POST') {
+    const b = await body(req, 50000);
+    const ex = mm[1] ? db.products.find(x => x.id === mm[1]) : null;
+    if (mm[1] && !ex) return send(res, 404, { error: 'Ürün bulunamadı.' });
+    const src = {}; for (const f of E.PRODUCT_FIELDS) src[f.k] = f.t === 'bool' ? !!b[f.k] : b[f.k]; // form tüm alanları gönderir
+    const d = mergeProduct(ex || {}, src);
+    const v = E.validateProduct(d, db.products.filter(x => x !== ex));
+    if (v.errors.length) return send(res, 200, { errors: v.errors });
+    if (ex) {
+      // yüklemesi başlamış araçların planı kayıtlıdır; değişiklik yalnızca başlamamış araçları etkiler
+      const busy = db.shipments.filter(s => ['ATANDI', 'HAZIR'].includes(s.status) && s.units.some(u => u.pid === ex.id));
+      for (const k of Object.keys(ex)) if (k !== 'id') delete ex[k]; Object.assign(ex, d, { id: ex.id });
+      busy.forEach(s => log(s, u.name, `Ürün kartı güncellendi: ${ex.name}. Yükleme planı yeni ölçülerle hesaplanacak.`, 'warn'));
+    } else db.products.push(Object.assign({ id: nextProductId() }, d));
+    await changed();
+    return send(res, 200, { ok: true, warnings: v.warnings });
   }
   if (p === '/api/users' && m === 'POST') {
     const b = await body(req);

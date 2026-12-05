@@ -78,6 +78,31 @@ Ardından Ofis Paneli → *Personel ve Erişim* bölümünden gerçek yüklemeci
 | Varış ve rota | Varış yeri, güzergâh |
 | Notlar | Yükleme talimatı (sahada görünür), ofis notu |
 
+## Ürün kartları
+
+*Ofis Paneli → Ürün Kartları* listesinde ürünler ad, stok kodu, barkod, marka veya kategoriyle aranır. **+ Yeni ürün** ve **Düzenle** aynı pencereyi açar. Alanlar Oracle WMS ürün ana verisi (barkod, koli adedi, kat başına koli / palet kat sayısı, lot zorunluluğu, raf ömrü, tehlikeli madde), Infor WMS (net/brüt ağırlık, giriş/çıkış raf ömrü), SAP EWM (depolama koşulu) ile ADR ve GTİP gerekliliklerinden derlendi.
+
+| Bölüm | Alanlar |
+|---|---|
+| Kimlik ve barkod | Stok kodu, ürün adı*, ürün barkodu (GTIN / EAN-13), koli barkodu (GTIN-14), kategori, marka, tedarikçi, stok birimi, pasif |
+| Ölçü, ambalaj ve palet | Boy*, en*, yükseklik*, brüt ağırlık*, net ağırlık, koli içi adet, bir kattaki koli (Ti), palet kat sayısı (Hi), palet tipi |
+| İstif ve elleçleme | İstiflenebilir, azami istif katı, üstüne binebilecek azami yük, kırılgan, bu taraf yukarı |
+| Tehlikeli madde (ADR) | ADR sınıfı, UN numarası, resmî taşıma adı, ambalaj grubu, tünel kodu, sınırlı miktar (LQ) |
+| Saklama koşulları | Saklama sınıfı (ortam, serin, soğuk zincir, donuk), sıcaklık aralığı, nemden korunma, gıda ürünü |
+| İzlenebilirlik ve raf ömrü | Lot zorunlu, SKT takibi, seri no takibi, stok çıkış kuralı (FIFO / FEFO / LIFO), toplam raf ömrü, sevkte asgari kalan raf ömrü |
+| Ticari ve gümrük | GTİP / HS kodu, menşe ülke, birim değer, para birimi |
+| Notlar | Elleçleme talimatı (forklift ekranında görünür) |
+
+\* zorunlu.
+
+**Kontroller:** Barkodlar GS1 kontrol hanesiyle doğrulanır ve başka üründe kayıtlıysa reddedilir. Net ağırlık brütten büyük olamaz; Ti, Hi, koli içi adet, istif katı ve raf ömrü tam sayı ve makul aralıkta olmalı; sıcaklık aralığı tutarlı olmalı; UN numarası 4 hane, GTİP 6–12 hane, menşe 2 harf olmalı. Uyarılar: ADR'li üründe UN numarası veya ambalaj grubu yok, sıcaklık saklama sınıfının dışında, FEFO kuralı ama SKT takibi kapalı, ürün hem gıda hem ADR.
+
+**Yükleme planına ve siparişlere etkisi**
+- *Azami istif katı* ve *üstüne binebilecek azami yük* yükleme planında uygulanır: plan bu sınırları aşan istif yapmaz.
+- Pasif ürün yeni siparişte seçilemez.
+- Sipariş girerken: lot takipli ürüne lot, SKT takipli ürüne son kullanma tarihi girilmemişse; kalan raf ömrü ürünün sevk sınırının altındaysa; aynı araçta gıda ile ADR'li ürün varsa; soğuk zincir ürünü olup araçta sıcaklık kontrolü açılmamışsa ya da araç sıcaklığı ürün aralığının dışındaysa uyarı verilir.
+- Bir ürün kartı değiştiğinde yüklemesi başlamamış araçların planı yeni değerlerle hesaplanır ve bu araçların olay kaydına not düşülür; yüklemesi başlamış araçların planı değişmez.
+
 ## Sipariş bilgileri
 
 Her siparişin kutusunda, ürün satırlarının altında **Sipariş ayrıntıları** bölümü açılır. Alanlar Infor WMS sevk siparişi (istenen sevk tarihi, teslim tarihi, lot rotasyonu), Oracle WMS sipariş başlığı/satırı, SAP EWM teslimat ve Manhattan dağıtım siparişi yapısından, e-İrsaliye teslim adresi gerekliliğinden derlendi. Hepsi isteğe bağlıdır.
@@ -132,8 +157,8 @@ Her sorun, karar ve değişiklik kim/ne zaman bilgisiyle olay kaydına yazılır
 Ofis Paneli'nde iki içe aktarma vardır. Her ikisinin yanında **Şablon** düğmesi örnek dosyayı indirir.
 
 **Ürün kartları** (*Ürün Kartları → Excel/CSV'den ürün al*)
-- Sütunlar: `Stok Kodu`, `Ürün Adı`, `Boy`, `En`, `Yükseklik` (cm), `Ağırlık` (kg), `İstiflenebilir`, `Kırılgan`, `ADR Sınıfı`. Zorunlu olanlar ad, üç ölçü ve ağırlık.
-- Stok kodu sistemde varsa ürün güncellenir, yoksa eklenir (stok kodu boşsa ürün adına göre eşleşir).
+- Yeni ürün için zorunlu sütunlar: `Ürün Adı`, `Boy`, `En`, `Yükseklik` (cm), `Ağırlık` (kg). Ürün kartındaki tüm alanlar sütun olarak okunur (ör. `Barkod No`, `Koli İçi Adet`, `Kattaki Koli`, `Palet Kat Sayısı`, `Azami İstif Katı`, `ADR Sınıfı`, `UN No`, `Saklama Sınıfı`, `Min Sıcaklık`, `Max Sıcaklık`, `Raf Ömrü`, `GTİP`, `Menşe`). *Excel'e aktar* ile indirilen **Ürünler** sayfası doğrudan geri yüklenebilir.
+- Stok kodu sistemde varsa ürün güncellenir, yoksa eklenir (stok kodu boşsa ürün adına göre eşleşir). Güncellemede **dosyada olmayan sütunlar korunur**; örneğin yalnızca `Stok Kodu` ve `Kategori` sütunlu bir dosya sadece kategorileri değiştirir.
 - Dosyada tek bir hatalı satır varsa **hiçbir satır uygulanmaz**; hatalar satır numarasıyla listelenir.
 
 **Siparişler** (*Yeni Araç Ataması → Excel/CSV'den sipariş al*)
@@ -160,7 +185,7 @@ Excel dosyaları için okuyucu ilk kullanımda internetten yüklenir; internet y
 | Sorunlar | Sahadan bildirilen sorunlar ve ofis kararları |
 | Fotoğraflar | Her fotoğrafın aşaması, zamanı, çekeni, SHA-256 parmak izi ve adresi |
 | Olaylar | Tüm olay kaydı |
-| Ürünler | Ürün kartları |
+| Ürünler | Ürün kartlarının tüm alanları (geri yüklenebilir) |
 
 Tarihler Excel'de gerçek tarih hücresidir (filtrelenip sıralanabilir); her sayfada otomatik filtre açıktır. Excel yazıcısı ilk kullanımda internetten yüklenir. Tam yedek için **Yedek (JSON)** düğmesi kullanılır.
 
