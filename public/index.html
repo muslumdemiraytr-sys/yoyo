@@ -6,7 +6,8 @@
 <meta name="theme-color" content="#14103f">
 <title>YOYO Yükleme Platformu</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="logo-96.png" type="image/png">
+<link rel="apple-touch-icon" href="logo-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -83,7 +84,7 @@ label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bot
 .app-head{background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
 .head-in{display:flex;align-items:center;gap:16px;min-height:68px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
 .logo{display:flex;align-items:center;gap:10px}
-.logo-mark{width:34px;height:34px;border-radius:10px;background:#14103f;color:#85ced1;display:grid;place-items:center;font-weight:800;font-size:18px}
+.logo-mark{width:36px;height:36px;border-radius:6px;display:block;object-fit:contain;background:#fff;flex:none}
 .logo b{display:block;font-size:19px;font-weight:800;letter-spacing:-.02em;line-height:1}
 .logo small{display:block;font-size:12px;margin-top:2px}
 nav.tabs{display:flex;gap:4px;flex-wrap:wrap;flex:1}
@@ -224,7 +225,7 @@ svg.plan{width:100%;height:auto;display:block;background:var(--surface-2);border
 <body>
 <header class="app-head" id="head" hidden>
   <div class="wrap head-in">
-    <div class="logo"><div class="logo-mark">Y</div><div><b>yoyo</b><small>Yükleme &amp; Operasyon</small></div></div>
+    <div class="logo"><img class="logo-mark" src="logo-96.png" alt="yo² logosu"><div><b>yoyo</b><small>Yükleme &amp; Operasyon</small></div></div>
     <nav class="tabs" id="tabs"></nav>
     <div class="who"><span class="dot" id="live" title="Canlı bağlantı"></span><span id="meName"></span>
       <button class="btn sm ghost" id="themeBtn" type="button" aria-label="Tema değiştir">◐</button>

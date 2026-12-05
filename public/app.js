@@ -86,7 +86,7 @@ async function showLogin() {
   const groups = ['ofis', 'yuklemeci', 'forklift'].map(r => [r, users.filter(u => u.role === r)]).filter(g => g[1].length);
   $('#app').innerHTML = `<section class="login-hero"><div class="login-grid">
     <div>
-      <div class="logo" style="margin-bottom:28px"><div class="logo-mark" style="background:#85ced1;color:#14103f">Y</div><div><b style="color:#fff">yoyo</b><small style="color:#cfcde6">Yükleme &amp; Operasyon</small></div></div>
+      <div class="logo" style="margin-bottom:28px"><img class="logo-mark" src="logo-192.png" alt="yo² logosu" style="width:56px;height:56px;border-radius:8px"><div><b style="color:#fff">yoyo</b><small style="color:#cfcde6">Yükleme &amp; Operasyon</small></div></div>
       <span class="eyebrow">Depo ve sevkiyat platformu</span>
       <h1>Her yükü doğrula, <span class="lime">sevke hazır</span> çıkar.</h1>
       <p>Ofis, yüklemeci ve forklift operatörü aynı canlı ekranda. Barkod doğrulama, akıllı yükleme planı, fotoğraf, kantar ve mühür kaydı tek akışta.</p>
