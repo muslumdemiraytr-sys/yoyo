@@ -64,6 +64,24 @@ Ardından Ofis Paneli → *Personel ve Erişim* bölümünden gerçek yüklemeci
 6. **Mühür** numarası okutulur, fotoğrafı çekilir → araç **Sevke Hazır**.
 7. Ofis tüm adımları canlı izler; **Raporlar** sayfasında süreler, hatalar, doluluk ve personel performansı yer alır.
 
+## Excel / CSV içe aktarma
+
+Ofis Paneli'nde iki içe aktarma vardır. Her ikisinin yanında **Şablon** düğmesi örnek dosyayı indirir.
+
+**Ürün kartları** (*Ürün Kartları → Excel/CSV'den ürün al*)
+- Sütunlar: `Stok Kodu`, `Ürün Adı`, `Boy`, `En`, `Yükseklik` (cm), `Ağırlık` (kg), `İstiflenebilir`, `Kırılgan`, `ADR Sınıfı`. Zorunlu olanlar ad, üç ölçü ve ağırlık.
+- Stok kodu sistemde varsa ürün güncellenir, yoksa eklenir (stok kodu boşsa ürün adına göre eşleşir).
+- Dosyada tek bir hatalı satır varsa **hiçbir satır uygulanmaz**; hatalar satır numarasıyla listelenir.
+
+**Siparişler** (*Yeni Araç Ataması → Excel/CSV'den sipariş al*)
+- Sütunlar: `Sipariş No`, `Müşteri`, `Stok Kodu` veya `Ürün Adı`, `Adet`. Aynı siparişin birden çok satırı tek siparişte birleşir.
+- Siparişler forma aktarılır; plaka, yüklemeci ve mühürü girip **Aracı ata** ile kaydedersiniz.
+- Bilinmeyen ürün, hatalı adet ya da başka araca atanmış sipariş varsa aktarım yapılmaz.
+
+Desteklenen dosyalar: `.xlsx`, `.xls`, `.csv` (noktalı virgül, virgül veya sekme ayraçlı; Türkçe Excel'in CSV kodlaması dahil).
+Başlık adları esnektir: "Stok Kodu", "ÜRÜN KODU", "Malzeme Kodu" aynı sütun sayılır; başlık satırının üstünde başlık/tarih satırı olabilir. Ondalık virgül (`450,5`) desteklenir.
+Excel dosyaları için okuyucu ilk kullanımda internetten yüklenir; internet yoksa dosyayı CSV olarak kaydedin.
+
 ## Barkod okuma
 
 - **El terminali / Bluetooth barkod okuyucu:** klavye gibi çalışır, her cihazda kullanılabilir (önerilen).
@@ -125,4 +143,4 @@ Render'ın ücretsiz planında disk kalıcı değildir; `DATABASE_URL` olmadan h
 ## Sınırlar ve sonraki adımlar
 
 - Planlama motoru kural tabanlı bir optimizasyondur (ağırlık, istif, kırılganlık, ADR, taban yerleşimi). Gerçek yükleme verisi biriktikçe öğrenen bir modelle geliştirilebilir.
-- ERP/WMS entegrasyonu, LiDAR tarama ve kamera ile otomatik doğrulama vizyondaki sonraki sürümlerdir.
+- ERP/WMS ile doğrudan (API) entegrasyon, LiDAR tarama ve kamera ile otomatik doğrulama vizyondaki sonraki sürümlerdir.

@@ -180,6 +180,34 @@ function validateNew(d) {
   return e;
 }
 
+/* ---------- ürün içe aktarma (Excel/CSV) ----------
+   Satırlar istemcide okunur; burada doğrulanır. Hata varsa hiçbir satır uygulanmaz.
+   Eşleştirme: önce stok kodu, yoksa ürün adı (büyük/küçük harf duyarsız). */
+const nextProductId = () => 'P' + (Math.max(0, ...db.products.map(x => +x.id.slice(1) || 0)) + 1);
+const nameKey = s => String(s || '').trim().toLocaleUpperCase('tr-TR').replace(/\s+/g, ' ');
+function importProducts(rows) {
+  const errors = [], plan = [], seenSku = new Set(), seenName = new Set();
+  rows.forEach((x, i) => {
+    const line = `Satır ${+x.row || i + 2}`;
+    const sku = String(x.sku || '').trim().toUpperCase().slice(0, 64), name = String(x.name || '').trim().slice(0, 120);
+    const l = +x.l, w = +x.w, h = +x.h, kg = +x.kg;
+    if (!name) return errors.push(`${line}: ürün adı boş.`);
+    if (!(l > 0 && l <= 1400 && w > 0 && w <= 260 && h > 0 && h <= 300)) return errors.push(`${line} (${name}): ölçüler geçersiz (boy ≤ 1400, en ≤ 260, yükseklik ≤ 300 cm olmalı).`);
+    if (!(kg > 0 && kg <= 30000)) return errors.push(`${line} (${name}): ağırlık geçersiz.`);
+    if (sku) { if (seenSku.has(sku)) return errors.push(`${line}: ${sku} stok kodu dosyada tekrar ediyor.`); seenSku.add(sku); }
+    else { const k = nameKey(name); if (seenName.has(k)) return errors.push(`${line}: "${name}" dosyada tekrar ediyor (stok kodu ekleyin).`); seenName.add(k); }
+    const ex = (sku && db.products.find(p => p.sku === sku)) || (!sku && db.products.find(p => nameKey(p.name) === nameKey(name))) || null;
+    plan.push({ ex, d: { sku: sku || (ex && ex.sku) || '', name, l, w, h, kg, stack: !!x.stack, fragile: !!x.fragile, adr: String(x.adr || '').trim().slice(0, 10) } });
+  });
+  if (errors.length) return { errors };
+  let created = 0, updated = 0;
+  for (const { ex, d } of plan) {
+    if (ex) { Object.assign(ex, d); updated++; }
+    else { db.products.push(Object.assign({ id: nextProductId() }, d)); created++; }
+  }
+  return { errors, created, updated };
+}
+
 /* ---------- saha işlemleri ---------- */
 const ACTIONS = {
   scan: { roles: ['yuklemeci'], fn(s, u, b) {
@@ -339,12 +367,23 @@ async function api(req, res, url) {
     await store.deletePhotos(s.id);
     return send(res, 200, { ok: true });
   }
+  if (p === '/api/products/import' && m === 'POST') {
+    const b = await body(req);
+    const rows = Array.isArray(b.rows) ? b.rows : [];
+    if (!rows.length) return send(res, 200, { errors: ['Dosyada ürün satırı bulunamadı.'] });
+    if (rows.length > 5000) return send(res, 200, { errors: ['Tek seferde en fazla 5000 ürün aktarılabilir.'] });
+    const r = importProducts(rows);
+    if (r.errors.length) return send(res, 200, { errors: r.errors.slice(0, 50), errorCount: r.errors.length });
+    await changed();
+    return send(res, 200, { ok: true, created: r.created, updated: r.updated });
+  }
   if (p === '/api/products' && m === 'POST') {
     const b = await body(req);
     const n = String(b.name || '').trim(), l = +b.l, w = +b.w, h = +b.h, kg = +b.kg;
     if (!n || !(l > 0 && w > 0 && h > 0 && kg > 0)) return send(res, 200, { errors: ['Ad, ölçüler ve ağırlık zorunlu.'] });
-    const id = 'P' + (Math.max(0, ...db.products.map(x => +x.id.slice(1) || 0)) + 1);
-    db.products.push({ id, name: n, l, w, h, kg, stack: !!b.stack, fragile: !!b.fragile, adr: String(b.adr || '').trim() }); await changed();
+    const sku = String(b.sku || '').trim().toUpperCase();
+    if (sku && db.products.some(x => x.sku === sku)) return send(res, 200, { errors: [`${sku} stok kodu başka bir üründe kayıtlı.`] });
+    db.products.push({ id: nextProductId(), sku, name: n, l, w, h, kg, stack: !!b.stack, fragile: !!b.fragile, adr: String(b.adr || '').trim() }); await changed();
     return send(res, 200, { ok: true });
   }
   if (p === '/api/users' && m === 'POST') {
