@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="logo-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
 /* ---------- Tasarım değişkenleri ---------- */
 :root{
@@ -19,7 +19,7 @@
   --lime:#85ced1; --lime-ink:#14103f; --lime-soft:#e3f4f5; /* PANTONE 14-4812 TCX Aqua Splash */
   --link:#3c64c8;
   --accent:#85ced1; --accent-soft:#e3f4f5;
-  --coral:#ff7a59; --coral-ink:#14103f; --coral-hover:#ff6a45; --coral-text:#c84b2c; /* üçüncü renk: ana eylem ve dikkat noktaları */
+  --coral:#ff7a59; --coral-ink:#14103f; --coral-hover:#ff6a45; --coral-text:#bd4428; /* üçüncü renk: ana eylem ve dikkat noktaları */
   --ok:#1b6f73; --ok-soft:#e3f4f5; --ok-ink:#ffffff; --err:#c42b2b; --err-soft:#fdecea; --warn:#a2580a; --warn-soft:#fdf1dc;
   --shadow:0 1px 2px rgba(20,16,63,.04),0 12px 32px -12px rgba(20,16,63,.12);
   --shadow-lg:0 2px 4px rgba(20,16,63,.04),0 24px 60px -20px rgba(20,16,63,.22);
@@ -55,7 +55,7 @@ input,select,textarea{background:var(--surface);border:1px solid var(--line);bor
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 4px var(--brand-soft)}
 label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:6px}
 
-.eyebrow{display:block;font-size:12px;font-weight:600;letter-spacing:.22em;text-transform:uppercase;color:var(--link);margin-bottom:10px}
+.eyebrow{display:block;font-size:12px;font-weight:600;letter-spacing:.22em;text-transform:uppercase;color:var(--coral-text);margin-bottom:10px}
 .hl{background:var(--lime);color:var(--lime-ink);padding:.02em .32em .08em;border-radius:.42em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .page-head{margin:12px 0 26px}
 .page-head p{margin:12px 0 0;color:var(--muted);font-size:18px;max-width:640px}
@@ -200,7 +200,7 @@ svg.plan.v{max-height:80vh;padding:8px}.plan .cut{stroke:var(--ink);stroke-width
 .isec{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);margin-bottom:10px}
 .isec>summary{cursor:pointer;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;list-style:none}
 .isec>summary::-webkit-details-marker{display:none}
-.isec>summary::before{content:'▸';transition:transform .15s}
+.isec>summary::before{content:'';width:16px;height:16px;flex:none;background:currentColor;-webkit-mask:url(img/ikonlar/ileri.svg) center/contain no-repeat;mask:url(img/ikonlar/ileri.svg) center/contain no-repeat;transition:transform .15s}
 .isec[open]>summary::before{transform:rotate(90deg)}
 .isec>summary .muted{font-size:13px;margin-left:auto}
 .isec>.grid,.isec>.kv{padding:0 16px 16px}
@@ -216,6 +216,15 @@ textarea{resize:vertical}
 .lrow{border-top:1px dashed var(--line);padding:10px 0 4px}
 .ofield{display:grid;gap:4px;margin:6px 0 8px}
 .onote{font-weight:700;color:var(--warn)}
+/* metin içi ikonlar (mesajlar, notlar, etiketler): yazı boyutuyla ölçeklenir */
+.flash .yi,.note .yi,#toast .yi,.onote .yi,.tag .yi,.u .yi,.hd-toast .yi,.hd-done .yi,.kv dt .yi,.list-item small .yi,.muted .yi{width:1.15em;height:1.15em;vertical-align:-.2em;margin-right:.35em}
+.tag .yi,.u .yi,.kv dt .yi,.list-item small .yi{width:1.05em;height:1.05em;margin-right:.2em}
+.hd-ok .yi{width:12px;height:12px;margin:0}.hd-stamp .yi{width:18px;height:18px}
+.pm-burst b .yi{width:46px;height:46px}
+.plan .adr-i{color:var(--err)}
+/* kart başlığı ikonu: ana sayfadaki .hic rozetinin küçük hâli */
+.card-h h2{display:flex;align-items:center;gap:10px}
+.card-h h2 .yi{width:18px;height:18px;padding:7px;box-sizing:content-box;border-radius:10px;background:var(--lime-soft);color:var(--ink)}
 .kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:8px 0 0;font-size:14px}
 .kv dt{color:var(--muted)}.kv dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 @media(max-width:560px){.kv{grid-template-columns:1fr;gap:2px}.kv dd{margin-bottom:6px}}
@@ -227,7 +236,7 @@ textarea{resize:vertical}
 /* ---------- Giriş ekranı ---------- */
 .login-hero{background:#14103f;color:#fff;border-radius:28px;padding:clamp(28px,6vw,64px) clamp(20px,5vw,56px);margin:8px 0 0;position:relative;overflow:hidden}
 .login-hero::after{content:"";position:absolute;right:-120px;top:-120px;width:340px;height:340px;border-radius:50%;background:radial-gradient(circle,rgba(133,206,209,.28),transparent 70%)}
-.login-hero .eyebrow{color:#b9c8ff}
+.login-hero .eyebrow{color:#ff9a80}
 .login-hero h1{color:#fff;max-width:720px}
 .login-hero h1 .lime{color:#85ced1}
 .login-hero h1 .rot-w.alt{color:#ff7a59}
@@ -272,7 +281,7 @@ textarea{resize:vertical}
 @media(max-width:820px){.hgrid{grid-template-columns:1fr}}
 .hcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:20px;box-shadow:var(--shadow)}
 .hcard b{display:block;font-size:17px;margin:0 0 4px;letter-spacing:-.01em}
-.hcard small{display:block;font-size:14px}
+.hcard small{display:block;font-size:15px;line-height:1.55}
 .hcard ul{margin:12px 0 0;padding-left:18px;color:var(--muted);font-size:14px}
 .hcard li{margin:4px 0}
 .hic{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--lime-soft);color:var(--ink);margin-bottom:12px}
@@ -290,7 +299,7 @@ textarea{resize:vertical}
 .hstart li{counter-increment:hs;position:relative;padding:14px 18px 14px 58px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
 .hstart li::before{content:counter(hs);position:absolute;left:16px;top:14px;width:28px;height:28px;border-radius:8px;background:var(--lime);color:#14103f;display:grid;place-items:center;font-weight:800;font-size:14px}
 .hstart b{display:block}
-.hstart small{font-size:14px}
+.hstart small{font-size:15px;line-height:1.55}
 .hfaq{max-width:820px;display:grid;gap:10px}
 .hfaq details{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 18px}
 .hfaq summary{cursor:pointer;font-weight:700}
@@ -299,6 +308,17 @@ textarea{resize:vertical}
 .hcta h2{color:#fff;margin:0 0 8px}
 .hcta p{color:#cfcde6;margin:0 0 20px}
 .hcta .btn{background:var(--coral);color:#14103f;border-color:var(--coral)}
+/* tablet: sekmeler tek satırda kalır; sığmazsa yatay kayar, kişi adı kısalır */
+nav.tabs button{white-space:nowrap}
+@media(min-width:701px) and (max-width:1080px){
+  .head-in{flex-wrap:nowrap}
+  nav.tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0}
+  nav.tabs::-webkit-scrollbar{display:none}
+  nav.tabs button{flex:none;padding:8px 12px}
+  .logo small{display:none}
+  #meName{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .who{flex:none}
+}
 /* mobil: sıkı üst çubuk ve kart görünümlü araç listesi */
 @media(max-width:700px){
   .head-in{display:grid;grid-template-columns:1fr auto;gap:6px 10px;min-height:0;padding-top:8px;padding-bottom:6px}
@@ -437,7 +457,7 @@ tbody tr{transition:background-color .2s}
 .hd-meta small{display:block;color:#a8a5c6;font-size:12px}
 .hd-meta b{font-size:20px;font-variant-numeric:tabular-nums}
 .hdemo[data-stage="3"] .hd-kantar,.hdemo[data-stage="4"] .hd-seal{background:rgba(133,206,209,.18)}
-.hd-stamp{position:absolute;right:10px;top:50%;width:30px;height:30px;margin-top:-15px;border-radius:50%;background:#ff7a59;color:#14103f;font-weight:900;display:grid;place-items:center;opacity:0;transform:scale(2.2) rotate(-20deg)}
+.hd-stamp{position:absolute;right:10px;top:50%;width:30px;height:30px;margin-top:-15px;border-radius:50%;background:#ff7a59;color:#14103f;font-weight:800;display:grid;place-items:center;opacity:0;transform:scale(2.2) rotate(-20deg)}
 .hdemo.hd-sealed .hd-stamp{opacity:1;transform:none;transition:all .35s cubic-bezier(.2,.8,.2,1.3)}
 .hd-done{position:absolute;inset:0;display:grid;place-items:center;font-size:clamp(22px,3vw,30px);font-weight:800;color:#14103f;background:rgba(133,206,209,.94);border-radius:16px;opacity:0;transform:scale(.9);pointer-events:none}
 .hdemo.hd-ready .hd-done{opacity:1;transform:none;transition:all .45s cubic-bezier(.2,.8,.2,1.2)}
@@ -456,7 +476,7 @@ tbody tr{transition:background-color .2s}
     <nav class="tabs" id="tabs"></nav>
     <div class="who"><span class="dot" id="live" title="Canlı bağlantı"></span><span id="meName"></span>
       <button class="btn sm ghost" id="langBtn" type="button" data-noi18n>EN</button>
-      <button class="btn sm ghost" id="themeBtn" type="button" aria-label="Tema değiştir">◐</button>
+      <button class="btn sm ghost" id="themeBtn" type="button" aria-label="Tema değiştir"><svg class="yi" aria-hidden="true" focusable="false"><use href="#yi-tema"/></svg></button>
       <button class="btn sm primary" onclick="logout()">Çıkış</button></div>
   </div>
 </header>
