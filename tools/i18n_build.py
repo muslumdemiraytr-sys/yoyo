@@ -12,6 +12,11 @@ DROP = {'Ahmet Yılmaz', 'Ali Forklift', 'Mehmet Kaya', 'Ofis Yöneticisi', 'Ana
         'Temizlik', 'Ambalaj', 'Boya', 'Örnek', 'Örnek Müşteri A.Ş.', 'Örnek Market Bornova Şube', 'Atatürk Cad. No:1',
         'Diğer Müşteri Ltd.', 'Diğer Müşteri Depo', 'Bornova', 'Kemalpaşa', 'İzmir'}
 d = {k: v for k, v in d.items() if k not in DROP and v and v != k}
+# Arayüz, metin başındaki simgeleri (✓ ⚠ …) SVG ikona çevirir; ikondan sonraki metin simgesiz anahtarla eşleşmeli
+for k, v in list(d.items()):
+    for g in ('✓', '⚠', '⏳', '📷', '📋', '🔒', '✕'):
+        if k.startswith(g) and v.startswith(g):
+            d.setdefault(k[len(g):].lstrip(), v[len(g):].lstrip())
 out = R / 'public' / 'i18n-en.js'
 out.write_text('/* YOYO İngilizce arayüz sözlüğü — tools/i18n_build.py üretir; elle düzenleme i18n/en_manual.json üzerinden. */\nwindow.YOYO_EN = '
                + json.dumps(d, ensure_ascii=False, indent=0, sort_keys=True) + ';\n', encoding='utf-8')
