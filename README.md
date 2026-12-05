@@ -54,6 +54,10 @@ Ardından Ofis Paneli → *Personel ve Erişim* bölümünden gerçek yüklemeci
 - Mühür numarası sahadakilere gösterilmez; fiziksel mühürden okutulup sistemdeki numarayla karşılaştırılır.
 - Tüm kurallar sunucuda uygulanır: doğrulanmadan yükleme başlatılamaz, plan dışı yük ve yanlış mühür reddedilir, fotoğraflar zorunludur.
 
+## Ana sayfa ve yardım
+
+Giriş ekranının altında YOYO'nun ne olduğunu ve nasıl kullanıldığını anlatan ana sayfa bölümleri yer alır: YOYO nedir, kim ne yapar (ofis, yüklemeci, forklift), altı adımda bir sevkiyat, ilk gün yapılacaklar, özellikler ve sık sorulanlar. Giriş yaptıktan sonra aynı içerik her rolde **Nasıl kullanılır?** sekmesinde açılır. Türkçe ve İngilizce gösterilir.
+
 ## Akış
 
 1. **Ofis** aracı, plakayı, yüklemeciyi, mühür numarasını ve siparişleri atar; isterse sürücü, rampa randevusu, belge ve yük koşullarını da girer. Barkod etiketlerini yazdırır.
