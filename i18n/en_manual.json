@@ -290,5 +290,8 @@
  "Çok duraklı teslimat": "Multi-stop delivery",
  "Soğuk zincir": "Cold chain",
  "e-İrsaliye": "e-Waybill",
- "Teslim raporu (PDF)": "Delivery report (PDF)"
+ "Teslim raporu (PDF)": "Delivery report (PDF)",
+ "← SOL": "← LEFT",
+ "SAĞ →": "RIGHT →",
+ "+{0} m boş": "+{0} m empty"
 }
