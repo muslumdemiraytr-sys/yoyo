@@ -14,7 +14,8 @@ const PORT = +process.env.PORT || 8080;
 const DEMO = process.env.YOYO_DEMO === '1'; // demo düğmeleri (eğitim/test için)
 const TRUST_PROXY = process.env.TRUST_PROXY === '1'; // bulut barındırmada (Render vb.) gerçek istemci IP'si ve HTTPS bilgisi için
 const SEED_DEMO = process.env.YOYO_SEED_DEMO !== '0'; // 0 ise örnek personel ve araç oluşturulmaz
-const ADMIN_PIN = process.env.YOYO_ADMIN_PIN || '1234';
+const ENV_PIN = String(process.env.YOYO_ADMIN_PIN || '').replace(/\s+/g, ''); // kopyalarken eklenen boşluk/satır sonlarını temizle
+const ADMIN_PIN = ENV_PIN || '1234';
 const clientIp = req => (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress;
 const isHttps = req => TRUST_PROXY ? req.headers['x-forwarded-proto'] === 'https' : !!req.socket.encrypted;
 const PUB = path.join(__dirname, 'public');
@@ -78,6 +79,9 @@ function load() {
 }
 function write(d) { const tmp = DBF + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(d)); fs.renameSync(tmp, DBF); }
 let db = load();
+// YOYO_ADMIN_PIN tanımlıysa ofis yöneticisi PIN'i her açılışta bu değere eşitlenir (unutulan PIN'i sıfırlamak için de kullanılır)
+if (ENV_PIN) { const a = db.users.find(u => u.id === 'U1'); if (a && !checkPin(ENV_PIN, a.pin)) { a.pin = hashPin(ENV_PIN); a.active = true; write(db); } }
+console.log(`Ofis Yöneticisi PIN kaynağı: ${ENV_PIN ? 'YOYO_ADMIN_PIN (' + ENV_PIN.length + ' hane)' : 'varsayılan'}`);
 let version = Date.now();
 const clients = new Set();
 function changed() { version++; write(db); for (const c of clients) c.write(`data: ${version}\n\n`); }
