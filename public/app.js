@@ -1,0 +1,490 @@
+/* YOYO – istemci uygulaması (ofis / yüklemeci / forklift) */
+'use strict';
+const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan } = YE;
+const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır'];
+const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6 };
+const ROLE = { ofis: 'Ofis', yuklemeci: 'Yüklemeci', forklift: 'Forklift Operatörü' };
+const TABS = { ofis: [['ofis', 'Ofis Paneli'], ['rapor', 'Raporlar']], yuklemeci: [['gorev', 'Görevlerim']], forklift: [['forklift', 'Forklift Ekranı']] };
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const J = v => esc(JSON.stringify(v)); // onclick içinde güvenli değer
+const fdt = t => t ? new Date(t).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'medium' }) : '—';
+const mins = (a, b) => a && b ? Math.round((b - a) / 60000) : null;
+
+let st = null;        // sunucudan gelen görünüm
+let ui = { tab: null, shipSel: null, flSel: null, flash: null, tmp: {}, draft: null, preview: null, draftErr: null };
+let pendingRender = false, es = null;
+
+/* ---------- sunucu ile iletişim ---------- */
+async function api(method, url, data) {
+  let r;
+  try {
+    r = await fetch(url, { method, credentials: 'same-origin', headers: data ? { 'Content-Type': 'application/json' } : {}, body: data ? JSON.stringify(data) : undefined });
+  } catch (e) { toast('Sunucuya ulaşılamıyor. Wi-Fi bağlantısını kontrol edin.'); throw e; }
+  if (r.status === 401 && url !== '/api/login') { st = null; showLogin(); throw new Error('auth'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(j.error || 'İstek başarısız'); throw new Error(j.error || r.status); }
+  return j;
+}
+async function refresh() {
+  st = await api('GET', '/api/state');
+  if (!ui.tab || !TABS[st.me.role].some(t => t[0] === ui.tab)) ui.tab = TABS[st.me.role][0][0];
+  safeRender();
+}
+function connectLive() {
+  if (es) es.close();
+  es = new EventSource('/api/events');
+  es.onopen = () => $('#live').classList.add('on');
+  es.onmessage = () => refresh().catch(() => {});
+  es.onerror = () => $('#live').classList.remove('on');
+}
+// Barkod okuyucular çok hızlı okutur: işlemleri sırayla gönder
+let queue = Promise.resolve();
+function act(id, action, data) {
+  queue = queue.then(async () => {
+    try {
+      const r = await api('POST', `/api/shipments/${id}/${action}`, data || {});
+      if (r.flash) { ui.flash = Object.assign({ id }, r.flash); feedback(r.flash.type); }
+      if (r.flash && r.flash.type === 'ok' && ['weigh', 'seal', 'close', 'start'].includes(action)) ui.tmp = {};
+      await refresh();
+      if (ui.flash && ui.flash.id === id && !ui.flash.status) { const s = byId(id); ui.flash.status = s ? s.status : 'x'; }
+    } catch (e) {}
+  });
+  return queue;
+}
+
+/* ---------- geri bildirim ---------- */
+let AC;
+function feedback(type) {
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    const o = AC.createOscillator(), g = AC.createGain(), okk = type === 'ok';
+    o.type = okk ? 'sine' : 'square'; o.frequency.value = okk ? 880 : 200; g.gain.value = .07;
+    o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + (okk ? .12 : .4));
+  } catch (e) {}
+  if (type === 'err' && navigator.vibrate) navigator.vibrate(300);
+}
+function toast(m) { const d = document.createElement('div'); d.textContent = m; $('#toast').appendChild(d); setTimeout(() => d.remove(), 3500); }
+// Mesaj yalnızca ait olduğu araç ve aşamada gösterilir
+const flashHTML = s => ui.flash && (!ui.flash.status || (s && ui.flash.id === s.id && ui.flash.status === s.status)) ? `<div class="flash ${ui.flash.type}">${esc(ui.flash.msg)}</div>` : '';
+
+/* ---------- giriş ---------- */
+async function showLogin() {
+  if (es) { es.close(); es = null; }
+  $('#head').hidden = true;
+  $('#app').dataset.view = 'login';
+  let users = [];
+  try { users = await (await fetch('/api/login-users')).json(); } catch (e) {}
+  const groups = ['ofis', 'yuklemeci', 'forklift'].map(r => [r, users.filter(u => u.role === r)]).filter(g => g[1].length);
+  $('#app').innerHTML = `<section class="login-hero"><div class="login-grid">
+    <div>
+      <div class="logo" style="margin-bottom:28px"><div class="logo-mark" style="background:#dcf06e;color:#14103f">Y</div><div><b style="color:#fff">yoyo</b><small style="color:#cfcde6">Yükleme &amp; Operasyon</small></div></div>
+      <span class="eyebrow">Depo ve sevkiyat platformu</span>
+      <h1>Her yükü doğrula, <span class="lime">sevke hazır</span> çıkar.</h1>
+      <p>Ofis, yüklemeci ve forklift operatörü aynı canlı ekranda. Barkod doğrulama, akıllı yükleme planı, fotoğraf, kantar ve mühür kaydı tek akışta.</p>
+    </div>
+    <div class="login-card">
+    <h2 style="margin-bottom:16px">Giriş yap</h2>
+    <form onsubmit="event.preventDefault();login(this)">
+      <label for="lu">Personel</label>
+      <select id="lu" name="u">${groups.map(([r, us]) => `<optgroup label="${ROLE[r]}">${us.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+      <label for="lp" style="margin-top:12px">PIN</label>
+      <input id="lp" name="p" class="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" required>
+      <div id="lerr"></div>
+      <button class="btn lg" style="margin-top:16px">Devam et</button>
+    </form></div></div></section>
+    <div class="features">
+      <div><span class="ic">1</span><b>Barkodla doğrula</b><small>Tüm yükler okutulmadan yükleme başlamaz.</small></div>
+      <div><span class="ic">2</span><b>Plana göre yükle</b><small>Forkliftçi her yükün yerini, katını ve yönünü görür.</small></div>
+      <div><span class="ic">3</span><b>Kanıtla kapat</b><small>Fotoğraf, kantar ve mühür kayıt altında.</small></div>
+    </div>`;
+  try { const last = localStorage.getItem('yoyo-last-user'); if (last && users.some(u => u.id === last)) $('#lu').value = last; } catch (e) {}
+  $('#lp').focus();
+}
+async function login(f) {
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: f.u.value, pin: f.p.value }) });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); $('#lerr').innerHTML = `<div class="flash err" style="margin-top:12px">${esc(j.error || 'Giriş başarısız')}</div>`; f.p.value = ''; return; }
+  try { localStorage.setItem('yoyo-last-user', f.u.value); } catch (e) {}
+  ui = { tab: null, shipSel: null, flSel: null, flash: null, tmp: {}, draft: null, preview: null, draftErr: null };
+  await start();
+}
+async function logout() { try { await api('POST', '/api/logout'); } catch (e) {} st = null; showLogin(); }
+async function start() {
+  try { await refresh(); connectLive(); } catch (e) { if (e.message !== 'auth') showLogin(); }
+}
+
+/* ---------- çizim ---------- */
+function safeRender() {
+  const a = document.activeElement;
+  // Kullanıcı bir form alanına yazarken ekranı yeniden çizme (yazdığı kaybolmasın); ekran değişiyorsa çiz
+  if ($('#app').dataset.view === ui.tab && a && a.closest && a.closest('#app') && /INPUT|SELECT|TEXTAREA/.test(a.tagName) && a.id !== 'scanIn') { pendingRender = true; return; }
+  render();
+}
+document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender) { pendingRender = false; safeRender(); } }, 0));
+function render() {
+  if (!st) return;
+  $('#head').hidden = false;
+  $('#meName').textContent = `${st.me.name} · ${ROLE[st.me.role]}`;
+  $('#tabs').innerHTML = TABS[st.me.role].map(([k, n]) => `<button class="${ui.tab === k ? 'on' : ''}" onclick="go('${k}')">${n}</button>`).join('');
+  $('#app').innerHTML = pageHead() + ({ ofis: vOffice, rapor: vReport, gorev: vLoader, forklift: vForklift })[ui.tab]();
+  $('#app').dataset.view = ui.tab;
+  const si = $('#scanIn'); if (si && !matchMedia('(pointer:coarse)').matches) si.focus();
+}
+function pageHead() {
+  const sh = st.shipments, activeN = sh.filter(s => s.status !== 'SEVK').length, loading = sh.filter(s => s.status === 'YUKLENIYOR').length;
+  const first = st.me.name.split(' ')[0];
+  const H = {
+    ofis: ['Ofis paneli', `Bugün <span class="hl">${activeN} araç</span> sahada`, 'Araç atayın, yükleme planını önizleyin, her adımı canlı izleyin.'],
+    rapor: ['Raporlar', `Operasyonu <span class="hl">ölçün</span>`, 'Süreler, engellenen hatalar, doluluk ve personel performansı.'],
+    gorev: ['Görevlerim', `Merhaba ${esc(first)}, <span class="hl">sıradaki araç</span> hazır`, 'Barkodları okutun, “Yükler Burada” onayını verin, kantar ve mühürle kapatın.'],
+    forklift: ['Forklift ekranı', loading ? `<span class="hl">${loading} araç</span> yükleniyor` : 'Yükleme <span class="hl">bekleniyor</span>', 'Sıradaki yükü okutun; yeri, katı ve yönü ekranda.']
+  }[ui.tab];
+  return `<div class="page-head"><span class="eyebrow">${H[0]}</span><h1>${H[1]}</h1><p>${H[2]}</p></div>`;
+}
+function go(t) { ui.tab = t; ui.flash = null; render(); window.scrollTo(0, 0); }
+
+const prod = id => st.products.find(p => p.id === id) || { name: '?', l: 0, w: 0, h: 0, kg: 0 };
+const byId = id => st.shipments.find(s => s.id === id);
+function bar(a, b, okk) { return `<div class="progress${okk ? ' ok' : ''}"><i style="width:${b ? a / b * 100 : 0}%"></i></div>`; }
+function badge(s) { return `<span class="badge b-${s}">${STATUS[s]}</span>`; }
+function tags(p) { return (p.adr ? `<span class="tag t-adr">ADR ${esc(p.adr)}</span>` : '') + (p.fragile ? '<span class="tag t-fr">KIRILGAN</span>' : '') + (p.stack ? '<span class="tag t-st">İSTİFLENİR</span>' : ''); }
+function stepper(s) { const k = STEPIDX[s.status]; return `<div class="stepper">${STEPS.map((n, i) => `<div class="${i < k ? 'done' : i === k ? 'now' : ''}">${i < k ? '✓ ' : ''}${n}</div>`).join('')}</div>`; }
+function allPhotos(s) {
+  const a = s.photos.map(p => ({ name: p.name, url: p.url, t: p.t, who: p.who }));
+  if (s.weigh) a.push({ name: 'Kantar', url: s.weigh.url, t: s.weigh.t, who: s.weigh.who });
+  if (s.sealCheck) a.push({ name: 'Mühür ' + s.sealCheck.no, url: s.sealCheck.url, t: s.sealCheck.t, who: s.sealCheck.who });
+  return a;
+}
+function photoTile(p) { return `<div class="photo"><img loading="lazy" src="${esc(p.url)}" alt="${esc(p.name)}" onclick="viewPhoto(${J(p.url)},${J(p.name)})"><small><b>${esc(p.name)}</b><br>${fdt(p.t)} · ${esc(p.who)}</small></div>`; }
+function viewPhoto(url, name) { openModal(`<div class="card-h"><h2>${esc(name)}</h2><button class="btn" onclick="closeModal()">Kapat</button></div><img src="${esc(url)}" style="width:100%;border-radius:12px">`); }
+function openModal(h) { const m = $('#modal'); m.innerHTML = `<div class="box">${h}</div>`; m.hidden = false; }
+function closeModal() { const m = $('#modal'); if (m._stream) { m._stream.getTracks().forEach(t => t.stop()); m._stream = null; } m.hidden = true; m.innerHTML = ''; }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+
+/* üstten plan: kapı solda, kabin sağda */
+function planSVG(s, plan, curCode) {
+  const vt = VT[s.vtype], door = 50, cab = 70, pad = 10, oy = 34;
+  const Wv = pad + door + vt.L + cab + pad, Hv = oy + vt.W + 40, ox = pad + door;
+  const loaded = new Set((s.units || []).filter(u => u.loaded).map(u => u.code));
+  let g = `<svg class="plan" viewBox="0 0 ${Wv} ${Hv}" role="img" aria-label="Araç yükleme planı, üstten görünüm">`;
+  g += `<rect class="cargo" x="${ox}" y="${oy}" width="${vt.L}" height="${vt.W}" rx="6"/>`;
+  g += `<rect class="cab" x="${ox + vt.L + 6}" y="${oy + 18}" width="${cab - 10}" height="${vt.W - 36}" rx="16"/>`;
+  g += `<text class="lbl" x="${ox + vt.L + cab / 2}" y="${oy + vt.W / 2}" text-anchor="middle" dominant-baseline="middle" transform="rotate(90 ${ox + vt.L + cab / 2} ${oy + vt.W / 2})">KABİN</text>`;
+  g += `<text class="lbl" x="${pad + 20}" y="${oy + vt.W / 2}" text-anchor="middle" dominant-baseline="middle" transform="rotate(-90 ${pad + 20} ${oy + vt.W / 2})">KAPI</text>`;
+  g += `<text class="lbl" x="${ox}" y="${oy - 10}">SOL ↑ (kapıdan kabine bakarken)</text><text class="lbl" x="${ox}" y="${oy + vt.W + 28}">SAĞ ↓</text>`;
+  plan.stacks.forEach(sk => {
+    const n = sk.codes.filter(c => loaded.has(c)).length, tot = sk.codes.length, isCur = curCode && sk.codes.includes(curCode);
+    const cls = isCur ? 'cur' : n === tot ? 'done' : n ? 'part' : 'todo';
+    const x = ox + (vt.L - sk.x - sk.dl), y = oy + sk.y;
+    g += `<g class="st ${cls}${sk.adr ? ' adr' : ''}"><rect x="${x + 3}" y="${y + 3}" width="${sk.dl - 6}" height="${sk.dw - 6}" rx="6"/><text x="${x + sk.dl / 2}" y="${y + sk.dw / 2}">${isCur ? 'K' + (sk.codes.indexOf(curCode) + 1) : n + '/' + tot}${sk.adr ? ' ⚠' : ''}</text></g>`;
+  });
+  return g + '</svg>';
+}
+function planSummary(p) {
+  return `<div class="grid g4" style="margin-bottom:10px">
+    <div class="kpi"><small>Taban doluluğu</small><b>${pct(p.stats.floor)}</b></div>
+    <div class="kpi"><small>Hacim doluluğu</small><b>${pct(p.stats.volume)}</b></div>
+    <div class="kpi"><small>Toplam ağırlık</small><b>${fmt(p.stats.totalKg)} kg</b><small>Limitin ${pct(p.stats.weight)}</small></div>
+    <div class="kpi"><small>Kullanılan boy</small><b>${fmt(p.stats.loadLen / 100)} m</b><small>${p.stats.stacks} istif · ${p.seq.length} birim</small></div></div>
+    ${p.warnings.map(w => `<div class="flash err">⚠ ${esc(w)}</div>`).join('')}${p.notes.map(n => `<div class="note">${esc(n)}</div>`).join('')}`;
+}
+
+/* ---------- fotoğraf ve kamera ---------- */
+function pickPhoto(cb) {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.setAttribute('capture', 'environment');
+  i.onchange = () => { const f = i.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => shrink(r.result, cb); r.readAsDataURL(f); };
+  i.click();
+}
+function shrink(src, cb) {
+  const img = new Image();
+  img.onload = () => { const m = 1280, k = Math.min(1, m / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); cb(c.toDataURL('image/jpeg', .72)); };
+  img.onerror = () => toast('Fotoğraf okunamadı.');
+  img.src = src;
+}
+function demoPhoto(text) {
+  const c = document.createElement('canvas'); c.width = 480; c.height = 360; const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 480, 360); g.addColorStop(0, '#3b3fd8'); g.addColorStop(1, '#ff7a45'); x.fillStyle = g; x.fillRect(0, 0, 480, 360);
+  x.fillStyle = '#fff'; x.font = 'bold 26px sans-serif'; x.fillText('DEMO FOTOĞRAF', 24, 60); x.font = '20px sans-serif';
+  String(text).split('\n').forEach((l, i) => x.fillText(l, 24, 110 + i * 32)); x.fillText(new Date().toLocaleString('tr-TR'), 24, 320);
+  return c.toDataURL('image/jpeg', .7);
+}
+async function camScan(cb) {
+  if (!('BarcodeDetector' in window)) { toast('Bu cihaz kamerayla barkod okumayı desteklemiyor (HTTPS ve Chrome/Android gerekir). El terminali kullanın.'); return; }
+  try {
+    const det = new BarcodeDetector(); const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    openModal(`<div class="card-h"><h2>Barkodu kameraya gösterin</h2><button class="btn" onclick="closeModal()">İptal</button></div><video autoplay playsinline muted></video>`);
+    const m = $('#modal'); m._stream = stream; const v = m.querySelector('video'); v.srcObject = stream;
+    const loop = async () => { if (!m._stream) return; try { const r = await det.detect(v); if (r.length) { closeModal(); cb(r[0].rawValue); return; } } catch (e) {} setTimeout(loop, 250); };
+    loop();
+  } catch (e) { toast('Kamera açılamadı: ' + e.message); }
+}
+function photoPicker(key, label, demoText) {
+  const d = ui.tmp[key];
+  return `<div class="sub" style="margin-top:12px"><div class="row" style="justify-content:space-between"><b>${label}</b>${d ? '<span class="badge b-SEVK">Eklendi</span>' : '<span class="badge b-YUKLENIYOR">Gerekli</span>'}</div>
+  ${d ? `<img src="${d}" alt="" style="max-width:220px;border-radius:10px;margin-top:8px;display:block">` : ''}
+  <div class="row" style="margin-top:8px"><button class="btn" onclick="pickPhoto(x=>{ui.tmp.${key}=x;render()})">📷 Fotoğraf çek / seç</button>
+  ${st.demo ? `<button class="btn sm ghost" onclick="ui.tmp.${key}=demoPhoto(${J(demoText)});render()">Demo fotoğraf</button>` : ''}</div></div>`;
+}
+function photoPrompt(s, stg) {
+  return `<div class="flash warn" style="font-weight:600">📷 Fotoğraf gerekli: <b>${stg.name}</b>. Fotoğraf eklenmeden yüklemeye devam edilemez.
+  <div class="row" style="margin-top:10px"><button class="btn" onclick="pickPhoto(x=>act(${J(s.id)},'photo',{stage:${J(stg.id)},data:x}))">📷 Fotoğraf çek / seç</button>
+  ${st.demo ? `<button class="btn sm ghost" onclick="act(${J(s.id)},'photo',{stage:${J(stg.id)},data:demoPhoto(${J(stg.name + '\n' + s.plate)})})">Demo fotoğraf</button>` : ''}</div></div>`;
+}
+function scanForm(fn) {
+  return `<form class="scan" onsubmit="event.preventDefault();${fn}(this.c.value);this.c.value=''"><input id="scanIn" name="c" autocomplete="off" autocapitalize="characters" placeholder="Barkodu okutun veya yazın + Enter"><button class="btn primary">Okut</button><button type="button" class="btn" onclick="camScan(${fn})" title="Kamerayla okut" aria-label="Kamerayla okut">📷</button></form>`;
+}
+
+/* =================== OFİS =================== */
+const blankDraft = () => ({ plate: '', vtype: 'tir', loaderId: (st.users.find(u => u.role === 'yuklemeci' && u.active) || {}).id, seal: '', tare: '', orders: [{ no: '', customer: '', lines: [{ pid: st.products[0].id, qty: 1 }] }] });
+function vOffice() {
+  if (!ui.draft) ui.draft = blankDraft();
+  const d = ui.draft, list = [...st.shipments].reverse(), loaders = st.users.filter(u => u.role === 'yuklemeci' && u.active);
+  return `
+  <div class="card">
+    <div class="card-h"><h2>Araçlar ve Sevkiyatlar</h2><span class="muted">${st.shipments.length} kayıt · canlı</span></div>
+    ${list.length ? `<div class="tbl"><table><thead><tr><th>Plaka</th><th>Araç</th><th>Yüklemeci</th><th>Siparişler</th><th>Durum</th><th>İlerleme</th><th></th></tr></thead><tbody>
+    ${list.map(s => { const n = s.units.length, sc = s.units.filter(u => u.scanned).length, ld = s.units.filter(u => u.loaded).length, prep = s.status === 'ATANDI' || s.status === 'HAZIR';
+      return `<tr><td><b>${esc(s.plate)}</b></td><td>${VT[s.vtype].name}</td><td>${esc(s.loader)}</td><td>${s.orders.map(o => esc(o.no)).join(', ')}</td>
+      <td>${badge(s.status)}${s.errors ? ` <span class="tag t-fr">${s.errors} hata</span>` : ''}</td>
+      <td><small>${prep ? 'Doğrulama' : 'Yükleme'} ${prep ? sc : ld}/${n}</small>${bar(prep ? sc : ld, n, s.status === 'SEVK')}</td>
+      <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button><button class="btn sm" onclick="printLabels(${J(s.id)})">Etiket</button></div></td></tr>`; }).join('')}
+    </tbody></table></div>` : '<div class="empty">Henüz araç ataması yok.</div>'}
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h2>Yeni Araç Ataması</h2><button class="btn sm ghost" onclick="ui.draft=blankDraft();ui.preview=null;ui.draftErr=null;render()">Formu temizle</button></div>
+    <div class="grid g4">
+      <div><label>Plaka</label><input value="${esc(d.plate)}" oninput="ui.draft.plate=this.value" placeholder="34 ABC 123"></div>
+      <div><label>Araç tipi</label><select onchange="ui.draft.vtype=this.value;render()">${Object.entries(VT).map(([k, v]) => `<option value="${k}" ${d.vtype === k ? 'selected' : ''}>${v.name} · maks ${fmt(v.max)} kg</option>`).join('')}</select></div>
+      <div><label>Yüklemeci</label><select onchange="ui.draft.loaderId=this.value">${loaders.map(l => `<option value="${esc(l.id)}" ${d.loaderId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
+      <div><label>Mühür numarası</label><input value="${esc(d.seal)}" oninput="ui.draft.seal=this.value" placeholder="MH-000000"></div>
+      <div><label>Araç darası (kg)</label><input type="number" value="${esc(d.tare)}" oninput="ui.draft.tare=this.value" placeholder="${VT[d.vtype].tare}"></div>
+    </div>
+    <h3 style="margin:18px 0 10px">Siparişler</h3>
+    ${d.orders.map((o, i) => `<div class="order-box">
+      <div class="grid g3"><div><label>Sipariş no</label><input value="${esc(o.no)}" oninput="ui.draft.orders[${i}].no=this.value" placeholder="SIP-2001"></div>
+      <div><label>Müşteri</label><input value="${esc(o.customer)}" oninput="ui.draft.orders[${i}].customer=this.value"></div>
+      <div style="display:flex;align-items:flex-end;justify-content:flex-end">${d.orders.length > 1 ? `<button class="btn sm" onclick="ui.draft.orders.splice(${i},1);render()">Siparişi kaldır</button>` : ''}</div></div>
+      ${o.lines.map((l, j) => `<div class="line"><select onchange="ui.draft.orders[${i}].lines[${j}].pid=this.value" aria-label="Ürün">${st.products.map(p => `<option value="${p.id}" ${l.pid === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.l}×${p.w}×${p.h} cm · ${p.kg} kg${p.adr ? ' · ADR' : ''}${p.fragile ? ' · kırılgan' : ''}</option>`).join('')}</select>
+        <input type="number" min="1" value="${l.qty}" oninput="ui.draft.orders[${i}].lines[${j}].qty=+this.value" aria-label="Adet">
+        <button class="btn sm" onclick="const L=ui.draft.orders[${i}].lines;L.splice(${j},1);if(!L.length)L.push({pid:st.products[0].id,qty:1});render()" aria-label="Satırı sil">✕</button></div>`).join('')}
+      <button class="btn sm ghost" style="margin-top:8px" onclick="ui.draft.orders[${i}].lines.push({pid:st.products[0].id,qty:1});render()">+ Ürün satırı</button>
+    </div>`).join('')}
+    <div class="row" style="justify-content:space-between">
+      <button class="btn" onclick="ui.draft.orders.push({no:'',customer:'',lines:[{pid:st.products[0].id,qty:1}]});render()">+ Sipariş ekle</button>
+      <div class="row"><button class="btn" onclick="previewDraft()">Yükleme planını önizle</button><button class="btn primary" onclick="createShipment()">Aracı ata</button></div>
+    </div>
+    ${ui.draftErr ? `<div class="flash err" style="margin-top:14px">${ui.draftErr.map(esc).join('<br>')}</div>` : ''}
+    ${ui.preview ? `<div class="sub" style="margin-top:14px">${planSummary(ui.preview.plan)}${planSVG({ vtype: ui.preview.vtype, units: [] }, ui.preview.plan)}</div>` : ''}
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h2>Ürün Kartları</h2><span class="muted">Planlama motoru bu bilgilere göre çalışır</span></div>
+    <div class="tbl"><table><thead><tr><th>Kod</th><th>Ürün</th><th>Ölçü (cm)</th><th>Ağırlık</th><th>Özellik</th></tr></thead><tbody>
+    ${st.products.map(p => `<tr><td>${p.id}</td><td>${esc(p.name)}</td><td>${p.l}×${p.w}×${p.h}</td><td>${fmt(p.kg)} kg</td><td>${tags(p) || '<span class="muted">—</span>'}</td></tr>`).join('')}
+    </tbody></table></div>
+    <h3 style="margin:16px 0 8px">Yeni ürün</h3>
+    <form onsubmit="event.preventDefault();addProduct(this)">
+    <div class="grid g4">
+      <div><label>Ad</label><input name="name" required></div>
+      <div><label>Boy × En × Yükseklik (cm)</label><div class="row" style="flex-wrap:nowrap"><input name="l" type="number" placeholder="120" required><input name="w" type="number" placeholder="80" required><input name="h" type="number" placeholder="100" required></div></div>
+      <div><label>Ağırlık (kg)</label><input name="kg" type="number" step="0.1" required></div>
+      <div><label>ADR sınıfı (yoksa boş)</label><input name="adr" placeholder="ör. 3"></div>
+    </div>
+    <div class="row" style="margin-top:10px;justify-content:space-between">
+      <div class="row"><label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" name="stack" style="width:auto" checked> İstiflenebilir</label>
+      <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" name="fragile" style="width:auto"> Kırılgan</label></div>
+      <button class="btn">Ürünü ekle</button>
+    </div></form>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h2>Personel ve Erişim</h2></div>
+    <div class="tbl"><table><thead><tr><th>Ad</th><th>Rol</th><th>Durum</th><th></th></tr></thead><tbody>
+    ${st.users.map(u => `<tr><td>${esc(u.name)}</td><td>${ROLE[u.role]}</td><td>${u.active ? '<span class="badge b-SEVK">Aktif</span>' : '<span class="badge b-off">Pasif</span>'}</td>
+      <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="resetPin(${J(u.id)},${J(u.name)})">PIN değiştir</button>
+      ${u.id !== st.me.id ? `<button class="btn sm" onclick="setActive(${J(u.id)},${!u.active})">${u.active ? 'Pasifleştir' : 'Aktifleştir'}</button>` : ''}</div></td></tr>`).join('')}
+    </tbody></table></div>
+    <form class="grid g4" style="margin-top:12px" onsubmit="event.preventDefault();addUser(this)">
+      <div><label>Ad soyad</label><input name="name" required></div>
+      <div><label>Rol</label><select name="role"><option value="yuklemeci">Yüklemeci</option><option value="forklift">Forklift Operatörü</option><option value="ofis">Ofis</option></select></div>
+      <div><label>PIN (4–8 rakam)</label><input name="pin" inputmode="numeric" pattern="\\d{4,8}" required></div>
+      <div style="display:flex;align-items:flex-end"><button class="btn" style="width:100%">Personel ekle</button></div>
+    </form>
+  </div>
+
+  <div class="card"><div class="card-h"><h2>Veri</h2></div>
+    <p class="muted" style="margin-top:0">Kayıtlar sunucudaki <code>data</code> klasöründe tutulur. Fotoğraflar <code>data/photos</code> içindedir. Düzenli yedek için bu klasörü kopyalayın.</p>
+    <a class="btn" href="/api/export" download>Kayıtları dışa aktar (JSON)</a>
+  </div>`;
+}
+async function previewDraft() {
+  try { const r = await api('POST', '/api/preview', ui.draft); ui.preview = { plan: r.plan, vtype: ui.draft.vtype }; ui.draftErr = null; render(); } catch (e) {}
+}
+async function createShipment() {
+  try {
+    const r = await api('POST', '/api/shipments', ui.draft);
+    if (r.errors) { ui.draftErr = r.errors; render(); return; }
+    toast(`${norm(ui.draft.plate)} atandı.`); ui.draft = blankDraft(); ui.preview = null; ui.draftErr = null; await refresh();
+  } catch (e) {}
+}
+async function addProduct(f) {
+  const v = n => f[n].value;
+  try { const r = await api('POST', '/api/products', { name: v('name'), l: v('l'), w: v('w'), h: v('h'), kg: v('kg'), adr: v('adr'), stack: f.stack.checked, fragile: f.fragile.checked });
+    if (r.errors) return toast(r.errors.join(' ')); toast('Ürün eklendi'); await refresh(); } catch (e) {}
+}
+async function addUser(f) {
+  try { const r = await api('POST', '/api/users', { name: f.name.value, role: f.role.value, pin: f.pin.value });
+    if (r.errors) return toast(r.errors.join(' ')); toast('Personel eklendi'); await refresh(); } catch (e) {}
+}
+async function resetPin(id, name) {
+  const pin = prompt(`${name} için yeni PIN (4–8 rakam):`); if (!pin) return;
+  try { const r = await api('POST', '/api/users/' + id, { pin }); toast(r.errors ? r.errors.join(' ') : 'PIN güncellendi'); } catch (e) {}
+}
+async function setActive(id, active) {
+  try { const r = await api('POST', '/api/users/' + id, { active }); if (r.errors) toast(r.errors.join(' ')); await refresh(); } catch (e) {}
+}
+async function delShipment(id, plate) {
+  if (!confirm(`${plate} kaydı ve olay geçmişi silinsin mi? Bu işlem geri alınamaz.`)) return;
+  try { await api('DELETE', '/api/shipments/' + id); closeModal(); await refresh(); } catch (e) {}
+}
+function detail(id) {
+  const s = byId(id); if (!s) return;
+  const p = s.plan || makePlan(s.units, st.products, s.vtype);
+  openModal(`<div class="card-h"><div><h2>${esc(s.plate)} · ${VT[s.vtype].name}</h2><small>${esc(s.loader)} · Mühür ${esc(s.seal)} · Dara ${fmt(s.tare)} kg</small></div><div class="row">${badge(s.status)}<button class="btn" onclick="closeModal()">Kapat</button></div></div>
+  ${stepper(s)}
+  <div class="grid g2">
+    <div class="sub"><h3>Siparişler</h3>${s.orders.map(o => `<p style="margin:8px 0 4px"><b>${esc(o.no)}</b> · ${esc(o.customer)}</p><small>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join(' · ')}</small>`).join('')}</div>
+    <div class="sub"><h3>Zaman çizelgesi</h3><table><tbody>
+      <tr><td>Atama</td><td>${fdt(s.times.created)}</td></tr><tr><td>Doğrulama tamam</td><td>${fdt(s.times.prepDone)}</td></tr>
+      <tr><td>Yükleme başladı</td><td>${fdt(s.times.loadStart)}</td></tr><tr><td>Yükleme bitti</td><td>${fdt(s.times.loadDone)}</td></tr>
+      <tr><td>Kantar</td><td>${s.weigh ? `${fmt(s.weigh.kg)} kg (beklenen ${fmt(s.weigh.expected)} · sapma ${s.weigh.diff >= 0 ? '+' : ''}${fmt(s.weigh.diff * 100)}%)${s.weigh.note ? '<br><small>Not: ' + esc(s.weigh.note) + '</small>' : ''}` : '—'}</td></tr>
+      <tr><td>Mühür</td><td>${s.sealCheck ? `${esc(s.sealCheck.no)} · ${fdt(s.sealCheck.t)}` : '—'}</td></tr></tbody></table></div>
+  </div>
+  <h3 style="margin:16px 0 8px">${s.plan ? 'Yükleme planı' : 'Ön plan (“Yükler Burada” onayıyla kesinleşir)'}</h3>
+  ${planSummary(p)}${planSVG(s, p, s.status === 'YUKLENIYOR' && s.plan ? (s.plan.seq[s.step] || {}).code : null)}
+  <h3 style="margin:16px 0 8px">Fotoğraf kanıtları</h3>
+  <div class="photos">${allPhotos(s).map(photoTile).join('') || '<span class="muted">Henüz fotoğraf yok.</span>'}</div>
+  <h3 style="margin:16px 0 8px">Olay kaydı</h3>
+  <div class="log">${[...s.log].reverse().map(l => `<div><time>${fdt(l.t)}</time><span class="${l.type}"><b>${esc(l.who)}:</b> ${esc(l.msg)}</span></div>`).join('')}</div>
+  <div class="row" style="margin-top:16px;justify-content:space-between">
+    <button class="btn" onclick="delShipment(${J(s.id)},${J(s.plate)})">Kaydı sil</button>
+    <button class="btn primary" onclick="printLabels(${J(s.id)})">Barkod etiketlerini yazdır</button></div>`);
+}
+function printLabels(id) {
+  const s = byId(id), a = $('#printArea');
+  a.innerHTML = s.units.map((u, i) => { const p = prod(u.pid), o = s.orders.find(o => o.no === u.order) || {};
+    return `<div class="label"><b>${esc(p.name)}</b> ${p.adr ? '[ADR ' + esc(p.adr) + ']' : ''} ${p.fragile ? '[KIRILGAN]' : ''}<br>${esc(u.order)} · ${esc(o.customer)}<br>Araç: ${esc(s.plate)} · ${p.kg} kg · ${p.l}×${p.w}×${p.h} cm<svg id="bc${i}"></svg><div style="text-align:center;font:bold 14px monospace">${esc(u.code)}</div></div>`; }).join('');
+  if (window.JsBarcode) s.units.forEach((u, i) => { try { JsBarcode('#bc' + i, u.code, { format: 'CODE128', displayValue: false, height: 60, margin: 0 }); } catch (e) {} });
+  else toast('Barkod çizimi için internet gerekli; etiketlerde yalnızca kod yazısı basılacak.');
+  document.body.classList.add('print-labels'); setTimeout(() => { window.print(); document.body.classList.remove('print-labels'); }, 150);
+}
+
+/* =================== YÜKLEMECİ =================== */
+function vLoader() {
+  const mine = st.shipments;
+  if (!mine.find(s => s.id === ui.shipSel)) { const a = mine.find(s => s.status !== 'SEVK') || mine[mine.length - 1]; ui.shipSel = a ? a.id : null; }
+  const s = byId(ui.shipSel);
+  return `<div class="grid g3" style="margin-bottom:16px">${[...mine].reverse().map(x => `<div class="list-item ${x.id === ui.shipSel ? 'sel' : ''}" onclick="ui.shipSel=${J(x.id)};ui.flash=null;ui.tmp={};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name} · ${x.units.length} birim</small></div>${badge(x.status)}</div>`).join('') || '<div class="card empty">Size atanmış araç yok. Ofis atama yaptığında burada görünecek.</div>'}</div>
+  ${s ? loaderFlow(s) : ''}`;
+}
+function loaderFlow(s) {
+  const n = s.units.length; let body = '';
+  if (s.status === 'ATANDI' || s.status === 'HAZIR') {
+    const sc = s.units.filter(u => u.scanned).length, next = s.units.find(u => !u.scanned);
+    body = `<h3>1 · Hazırlık alanı barkod doğrulama</h3><p class="muted" style="margin-top:4px">Hazırlık alanındaki tüm yüklerin barkodunu okutun. Tüm ürünler doğrulanmadan yükleme başlatılamaz.</p>
+    ${flashHTML(s)}${s.status === 'ATANDI' ? scanForm('prepScan') : ''}
+    <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b>${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.code)})">Demo: sıradaki barkodu okut</button>` : ''}</div>${bar(sc, n, sc === n)}
+    ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no); return `<div class="sub" style="margin-top:12px"><b>${esc(o.no)}</b> · ${esc(o.customer)} <small>(${us.filter(u => u.scanned).length}/${us.length})</small>
+      <div class="units">${us.map(u => `<span class="u ${u.scanned ? 'on' : ''}" title="${esc(prod(u.pid).name)}">${u.scanned ? '✓ ' : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
+    <button class="btn accent lg" style="margin-top:16px" ${s.status === 'HAZIR' ? '' : 'disabled'} onclick="act(${J(s.id)},'start')">✓ Yükler Burada · yükleme planını başlat</button>`;
+  } else if (s.status === 'YUKLENIYOR') {
+    const ld = s.units.filter(u => u.loaded).length, pp = pendingPhoto(s), done = s.step >= s.plan.seq.length;
+    body = `<h3>2 · Yükleme planına göre yükleme</h3>${flashHTML(s)}${pp ? photoPrompt(s, pp) : ''}
+    <div class="row" style="justify-content:space-between;margin:10px 0 6px"><b>${ld} / ${n} yerleştirildi</b><small>Forklift operatörü yönlendirmeyi kendi ekranında görür.</small></div>${bar(ld, n, done)}
+    <div style="margin-top:12px">${planSVG(s, s.plan, (s.plan.seq[s.step] || {}).code)}</div>
+    <div class="photos" style="margin-top:12px">${s.photos.map(photoTile).join('')}</div>
+    <button class="btn ok lg" style="margin-top:16px" ${done && !pp ? '' : 'disabled'} onclick="act(${J(s.id)},'close')">Görevi kapat · araç kantara gidiyor</button>`;
+  } else if (s.status === 'YUKLENDI') {
+    const exp = s.tare + s.units.reduce((a, u) => a + prod(u.pid).kg, 0);
+    body = `<h3>3 · Kantar</h3><p class="muted" style="margin-top:4px">Araç kantara çıktıktan sonra kantar fişindeki brüt ağırlığı girin ve fişin fotoğrafını çekin.</p>${flashHTML(s)}
+    <div class="grid g3"><div><label>Kantar brüt ağırlık (kg)</label><input type="number" inputmode="numeric" value="${esc(ui.tmp.wkg || '')}" oninput="ui.tmp.wkg=this.value"></div>
+    <div><label>Beklenen (dara + yük)</label><input disabled value="${fmt(exp)} kg"></div>
+    <div><label>Açıklama (±%${TOL * 100} üzeri sapmada zorunlu)</label><input value="${esc(ui.tmp.wnote || '')}" oninput="ui.tmp.wnote=this.value"></div></div>
+    ${photoPicker('wphoto', 'Kantar fotoğrafı', 'Kantar\n' + s.plate)}
+    <button class="btn primary lg" style="margin-top:14px" onclick="act(${J(s.id)},'weigh',{kg:ui.tmp.wkg,note:ui.tmp.wnote,photo:ui.tmp.wphoto})">Kantar sonucunu kaydet</button>`;
+  } else if (s.status === 'TARTILDI') {
+    body = `<h3>4 · Mühür</h3><p class="muted" style="margin-top:4px">Ofisin verdiği mührü takın, üzerindeki numarayı okutun veya girin ve takılı mührün fotoğrafını çekin.</p>${flashHTML(s)}
+    <div class="scan"><input placeholder="Mühür numarası" value="${esc(ui.tmp.seal || '')}" oninput="ui.tmp.seal=this.value" autocapitalize="characters"><button class="btn" onclick="camScan(c=>{ui.tmp.seal=c;render()})" aria-label="Kamerayla okut">📷</button></div>
+    ${photoPicker('sphoto', 'Mühür fotoğrafı', 'Mühür\n' + s.plate)}
+    <button class="btn ok lg" style="margin-top:14px" onclick="act(${J(s.id)},'seal',{no:ui.tmp.seal,photo:ui.tmp.sphoto})">Mührü doğrula ve aracı sevke hazırla</button>`;
+  } else {
+    body = `${flashHTML(s)}<div class="flash ok" style="font-size:20px">✓ ${esc(s.plate)} Sevke Hazır</div>
+    <div class="grid g4"><div class="kpi"><small>Birim</small><b>${n}</b></div><div class="kpi"><small>Kantar</small><b>${fmt(s.weigh.kg)} kg</b></div><div class="kpi"><small>Mühür</small><b style="font-size:18px">${esc(s.sealCheck.no)}</b></div><div class="kpi"><small>Toplam süre</small><b>${mins(s.times.created, s.times.sealed) ?? '—'} dk</b></div></div>
+    <div class="photos" style="margin-top:14px">${allPhotos(s).map(photoTile).join('')}</div>`;
+  }
+  return `<div class="card"><div class="card-h"><div><h2>${esc(s.plate)}</h2><small>${VT[s.vtype].name} · ${s.orders.map(o => esc(o.no)).join(', ')}</small></div>${badge(s.status)}</div>${stepper(s)}${body}</div>`;
+}
+function prepScan(code) { if (norm(code)) act(ui.shipSel, 'scan', { code }); }
+
+/* =================== FORKLIFT =================== */
+function vForklift() {
+  const act_ = st.shipments.filter(s => s.status === 'YUKLENIYOR');
+  if (!act_.find(s => s.id === ui.flSel)) ui.flSel = act_[0] ? act_[0].id : null;
+  const s = byId(ui.flSel);
+  const head = `<div class="grid g3" style="margin-bottom:16px">${act_.map(x => `<div class="list-item ${x.id === ui.flSel ? 'sel' : ''}" onclick="ui.flSel=${J(x.id)};ui.flash=null;render()"><div><b>${esc(x.plate)}</b><br><small>${esc(x.loader)} · ${x.units.filter(u => u.loaded).length}/${x.units.length}</small></div>${badge(x.status)}</div>`).join('')}</div>`;
+  if (!s) return head + `<div class="card empty">Şu anda yüklemesi başlatılmış araç yok.<br><small>Yüklemeci “Yükler Burada” onayını verdiğinde plan burada otomatik açılır.</small></div>`;
+  const seq = s.plan.seq, cur = seq[s.step], pp = pendingPhoto(s), n = seq.length;
+  let main;
+  if (pp) main = photoPrompt(s, pp);
+  else if (!cur) main = `<div class="flash ok">✓ Tüm yükler plana uygun yerleştirildi. Yüklemeci görevi kapatıp aracı kantara gönderecek.</div>`;
+  else main = `<small class="muted">Sıradaki yük · ${s.step + 1} / ${n}</small>
+    <div class="big-code">${esc(cur.code)}</div>
+    <div style="margin-top:4px"><b>${esc(cur.name)}</b> · ${esc(cur.order)} · ${fmt(cur.kg)} kg ${tags(prod(cur.pid))}</div>
+    <div class="instr"><div><small>Sıra (kabinden)</small><b>${cur.row}</b></div><div><small>Konum</small><b>${cur.side}</b></div><div><small>Kat</small><b>${cur.layer === 1 ? 'Taban' : cur.layer + '. kat'}</b></div><div><small>Yön</small><b style="font-size:15px">${cur.orient}</b></div></div>
+    ${cur.layer > 1 ? `<div class="note w">Bu yük, aynı konumdaki ${cur.layer - 1}. kattaki yükün üzerine konacak.</div>` : ''}
+    ${cur.adr ? '<div class="note w">⚠ ADR’li yük: üzerine yük koymayın, sızıntı ve hasar kontrolü yapın.</div>' : ''}
+    ${cur.fragile ? '<div class="note w">Kırılgan: dikkatli taşıyın, üzerine yük konmayacak.</div>' : ''}
+    <div style="margin-top:12px">${scanForm('flScan')}</div>
+    ${st.demo ? `<button class="btn sm ghost" style="margin-top:8px" onclick="flScan(${J(cur.code)})">Demo: doğru yükü okut</button>` : ''}`;
+  return head + `<div class="card"><div class="card-h"><div><h2>${esc(s.plate)}</h2><small>${VT[s.vtype].name} · Yüklemeci: ${esc(s.loader)}</small></div><div style="min-width:160px">${bar(s.step, n)}</div></div>
+  ${flashHTML(s)}${main}<div style="margin-top:16px">${planSVG(s, s.plan, pp ? null : cur && cur.code)}</div>
+  <div class="row muted" style="font-size:12px;margin-top:6px;gap:14px"><span>Lacivert: sıradaki</span><span>Açık yeşil: tamam</span><span>Sarı: kısmi istif</span><span>Kesikli: bekliyor</span><span>⚠ ADR</span></div></div>`;
+}
+function flScan(code) { if (norm(code) && ui.flSel) act(ui.flSel, 'place', { code }); }
+
+/* =================== RAPORLAR =================== */
+function vReport() {
+  const all = st.shipments, done = all.filter(s => s.status === 'SEVK');
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  const lt = all.map(s => mins(s.times.loadStart, s.times.loadDone)).filter(x => x != null);
+  const tt = done.map(s => mins(s.times.created, s.times.sealed)).filter(x => x != null);
+  const errs = all.reduce((a, s) => a + s.errors, 0), planned = all.filter(s => s.plan);
+  const ftr = done.length ? done.filter(s => !s.errors).length / done.length : 0;
+  const loaders = st.users.filter(u => u.role === 'yuklemeci');
+  return `<div class="card"><div class="card-h"><h2>Operasyon Özeti</h2><a class="btn sm" href="/api/export" download>Dışa aktar</a></div>
+  <div class="grid g4">
+    <div class="kpi"><small>Toplam araç</small><b>${all.length}</b><small>${done.length} sevke hazır</small></div>
+    <div class="kpi"><small>Ortalama yükleme süresi</small><b>${lt.length ? fmt(avg(lt)) : '—'} dk</b><small>Atamadan sevke: ${tt.length ? fmt(avg(tt)) : '—'} dk</small></div>
+    <div class="kpi"><small>Engellenen hata</small><b>${errs}</b><small>Yanlış ürün, sıra, mühür</small></div>
+    <div class="kpi"><small>Ort. hacim doluluğu</small><b>${planned.length ? pct(avg(planned.map(s => s.plan.stats.volume))) : '—'}</b><small>Hatasız tamamlanan: ${done.length ? pct(ftr) : '—'}</small></div>
+  </div></div>
+  <div class="card"><div class="card-h"><h2>Yüklemeci Performansı</h2></div><div class="tbl"><table><thead><tr><th>Personel</th><th>Atanan</th><th>Tamamlanan</th><th>Hata</th><th>Ort. yükleme (dk)</th></tr></thead><tbody>
+  ${loaders.map(l => { const m = all.filter(s => s.loaderId === l.id), t = m.map(s => mins(s.times.loadStart, s.times.loadDone)).filter(x => x != null);
+    return `<tr><td>${esc(l.name)}</td><td>${m.length}</td><td>${m.filter(s => s.status === 'SEVK').length}</td><td>${m.reduce((a, s) => a + s.errors, 0)}</td><td>${t.length ? fmt(avg(t)) : '—'}</td></tr>`; }).join('')}
+  </tbody></table></div></div>
+  <div class="card"><div class="card-h"><h2>Araç Bazlı Kayıtlar</h2></div><div class="tbl"><table><thead><tr><th>Plaka</th><th>Durum</th><th>Birim</th><th>Taban / Hacim</th><th>Kantar sapma</th><th>Mühür</th><th>Fotoğraf</th><th>Hata</th><th></th></tr></thead><tbody>
+  ${[...all].reverse().map(s => `<tr><td><b>${esc(s.plate)}</b></td><td>${badge(s.status)}</td><td>${s.units.length}</td><td>${s.plan ? pct(s.plan.stats.floor) + ' / ' + pct(s.plan.stats.volume) : '—'}</td>
+  <td>${s.weigh ? (s.weigh.diff >= 0 ? '+' : '') + fmt(s.weigh.diff * 100) + '%' : '—'}</td><td>${s.sealCheck ? esc(s.sealCheck.no) : '—'}</td><td>${allPhotos(s).length}</td><td>${s.errors}</td><td><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button></td></tr>`).join('')}
+  </tbody></table></div></div>
+  <div class="card"><div class="card-h"><h2>Son Olaylar</h2></div><div class="log">${all.flatMap(s => s.log.map(l => Object.assign({ plate: s.plate }, l))).sort((a, b) => b.t - a.t).slice(0, 80).map(l => `<div><time>${fdt(l.t)}</time><span class="${l.type}"><b>${esc(l.plate)} · ${esc(l.who)}:</b> ${esc(l.msg)}</span></div>`).join('')}</div></div>`;
+}
+
+/* ---------- tema ve başlangıç ---------- */
+(function () {
+  const r = document.documentElement, k = 'yoyo-theme';
+  try { const t = localStorage.getItem(k); if (t) r.setAttribute('data-theme', t); } catch (e) {}
+  $('#themeBtn').onclick = () => { const c = r.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); const n = c === 'dark' ? 'light' : 'dark'; r.setAttribute('data-theme', n); try { localStorage.setItem(k, n); } catch (e) {} };
+})();
+start();
