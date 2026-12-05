@@ -78,7 +78,29 @@ Ardından Ofis Paneli → *Personel ve Erişim* bölümünden gerçek yüklemeci
 | Varış ve rota | Varış yeri, güzergâh |
 | Notlar | Yükleme talimatı (sahada görünür), ofis notu |
 
-Her siparişe ayrıca **müşteri PO**, **irsaliye no**, **teslimat adresi** ve **istenen teslim tarihi** girilebilir.
+## Sipariş bilgileri
+
+Her siparişin kutusunda, ürün satırlarının altında **Sipariş ayrıntıları** bölümü açılır. Alanlar Infor WMS sevk siparişi (istenen sevk tarihi, teslim tarihi, lot rotasyonu), Oracle WMS sipariş başlığı/satırı, SAP EWM teslimat ve Manhattan dağıtım siparişi yapısından, e-İrsaliye teslim adresi gerekliliğinden derlendi. Hepsi isteğe bağlıdır.
+
+| Bölüm | Alanlar |
+|---|---|
+| Referanslar | Sipariş türü (satış, transfer, iade, ihracat, numune), müşteri PO, ERP satış sipariş no, cari kod, irsaliye no, fatura no, öncelik |
+| Teslimat noktası | Alıcı unvanı, teslim noktası kodu (şube / GLN), adres, ilçe, il, posta kodu, ülke, teslim alacak kişi ve telefonu, **teslim sırası (durak no)** |
+| Tarih ve teslim penceresi | İstenen sevk tarihi, istenen teslim tarihi, teslim saat aralığı, alıcıda boşaltma randevusu |
+| Elleçleme ve sevk koşulları | Palet tipi (EUR, endüstriyel, tek yön, müşteri paleti), azami palet yüksekliği, asgari kalan raf ömrü, müşteri etiketi, karışık palet, kısmi sevk kabulü |
+| Ticari bilgiler | Mal bedeli, kapıda tahsilat, para birimi, Incoterms |
+| Notlar | Sipariş notu (sahada görünür), teslimat notu |
+| Ürün satırları | Her satır için parti / lot no, son kullanma tarihi (SKT), müşteri ürün kodu, satır notu |
+
+**Çok duraklı yükleme (LIFO):** Siparişlere teslim sırası girilirse yükleme planı son durağın yükünü kabin tarafına, ilk durağınkini kapı tarafına koyar ve farklı durakların yüklerini üst üste koymaz. Forklift ekranında her yükün durak numarası görünür.
+
+**Kontroller**
+- Atamayı durdurur: posta kodu (5 hane, il koduyla başlar), ülke kodu, telefon, teslim penceresi sırası, sevk tarihinin teslim tarihinden sonra olması, para birimi seçilmeden tutar, eksi tutar, palet yüksekliği (50–300 cm), raf ömrü, teslim sırası (1–99), **SKT'si geçmiş ürün**.
+- Uyarı verir: teslim veya sevk tarihi geçmiş; teslimde kalan raf ömrü alıcının istediğinden az; ürün paleti alıcının yükseklik sınırını veya palet tipini aşıyor; ihracatta Incoterms yok ya da ülke TR; aynı teslim sırası birden çok siparişte; bazı siparişlerde sıra eksik.
+
+**Kim neyi görür:** Teslim alacak kişinin adı ve telefonu yalnızca ofiste görünür; yüklemeci ve forklift ekranlarına ve teslim raporuna gönderilmez. Yüklemeci sipariş kartında teslim noktasını, ili, durak numarasını, palet tipi ve etiket koşullarını, lot/SKT'yi ve sipariş notunu görür.
+
+Sipariş bilgileri yükleme başlamadan *Detay → Araç bilgilerini düzenle* ile değiştirilebilir. Excel'de **Siparişler** (her alan bir sütun) ve **Sipariş satırları** (lot, SKT) sayfalarına, teslim raporunun sipariş tablosuna aktarılır.
 
 **Kontroller**
 - Hata durumunda atama yapılmaz: Türk plaka biçimi (yabancı plaka işaretli değilse), dorse ile çekici plakasının aynı olması, ISO 6346 konteyner kontrol hanesi, VKN ve TCKN kontrol haneleri, telefon, randevu sırası, sıcaklık aralığı (−30…+30 °C), frigo/reefer için sıcaklık, ikinci mühürün tekrarı, süresi dolmuş SRC veya ADR belgesi. Siparişte ADR'li ürün varsa sürücünün ADR belgesi ve geçerlilik tarihi zorunludur.
@@ -115,7 +137,9 @@ Ofis Paneli'nde iki içe aktarma vardır. Her ikisinin yanında **Şablon** dü�
 - Dosyada tek bir hatalı satır varsa **hiçbir satır uygulanmaz**; hatalar satır numarasıyla listelenir.
 
 **Siparişler** (*Yeni Araç Ataması → Excel/CSV'den sipariş al*)
-- Sütunlar: `Sipariş No`, `Müşteri`, `Stok Kodu` veya `Ürün Adı`, `Adet`, isteğe bağlı `SSCC`, `Müşteri PO`, `İrsaliye No`, `Teslimat Adresi`, `Teslim Tarihi` (gg.aa.yyyy veya Excel tarihi). Aynı siparişin birden çok satırı tek siparişte birleşir.
+- Zorunlu sütunlar: `Sipariş No`, `Stok Kodu` veya `Ürün Adı`, `Adet`. İsteğe bağlı: `Müşteri`, `SSCC`, satıra ait `Lot`, `SKT`, `Müşteri Ürün Kodu`, `Satır Notu` ve sipariş bilgileri: `Sipariş Türü`, `Müşteri PO`, `ERP Satış Sipariş No`, `Cari Kodu`, `İrsaliye No`, `Fatura No`, `Öncelik`, `Teslim Noktası`, `Teslim Noktası Kodu`, `Teslimat Adresi`, `İlçe`, `İl`, `Posta Kodu`, `Ülke`, `İlgili Kişi`, `Telefon`, `Teslim Sırası`, `İstenen Sevk Tarihi`, `Teslim Tarihi`, `Pencere Başlangıç`, `Pencere Bitiş`, `Randevu Gerekli`, `Palet Tipi`, `Azami Palet Yüksekliği`, `Asgari Raf Ömrü`, `Müşteri Etiketi`, `Karışık Palet`, `Kısmi Sevk`, `Mal Bedeli`, `Kapıda Tahsilat`, `Para Birimi`, `Incoterms`, `Sipariş Notu`, `Teslimat Notu`.
+- Tarihler gg.aa.yyyy ya da Excel tarihi, saatler 09:00 ya da Excel saati olabilir. Seçenekli alanlara kod ya da ad yazılabilir (ör. `Satış`, `EUR`, `TL`). Sipariş bilgileri siparişin ilk dolu satırından alınır.
+- Aynı siparişte aynı ürün, lot ve SKT'ye sahip satırlar birleşir; lot ya da SKT farklıysa ayrı satır kalır.
 - Siparişler forma aktarılır; plaka, yüklemeci ve mühürü girip **Aracı ata** ile kaydedersiniz.
 - Bilinmeyen ürün, hatalı adet ya da başka araca atanmış sipariş varsa aktarım yapılmaz.
 
@@ -130,7 +154,8 @@ Excel dosyaları için okuyucu ilk kullanımda internetten yüklenir; internet y
 | Sayfa | İçerik |
 |---|---|
 | Sevkiyatlar | Araç başına bir satır: plaka, yüklemeci, siparişler/müşteriler, durum, birim, yük, dara, kantar ve sapma, mühür uyumu, doluluk, aşama saatleri, süreler, hata ve sorun sayısı, araç ataması bilgilerinin tümü |
-| Siparişler | Sipariş başına bir satır: müşteri, PO, irsaliye no, teslimat adresi, istenen teslim tarihi, içerik, birim |
+| Siparişler | Sipariş başına bir satır: müşteri ve tüm sipariş bilgileri (referanslar, teslimat noktası, tarihler, koşullar, tutarlar), içerik, birim |
+| Sipariş satırları | Her ürün satırı: stok kodu, ürün, adet, lot, SKT, müşteri ürün kodu, satır notu |
 | Birimler | Her palet/koli: sipariş, müşteri, SSCC, ürün, plandaki konum (sıra, konum, kat), okutma ve yükleme saati, durum |
 | Sorunlar | Sahadan bildirilen sorunlar ve ofis kararları |
 | Fotoğraflar | Her fotoğrafın aşaması, zamanı, çekeni, SHA-256 parmak izi ve adresi |

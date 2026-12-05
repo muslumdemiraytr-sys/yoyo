@@ -88,7 +88,7 @@ function newShipment(d, x, actor) {
   const s = {
     id: uid('S'), plate: norm(x.plate), vtype: x.vtype, loaderId: x.loaderId, loader: loader ? loader.name : '?', seal: norm(x.seal),
     tare: +x.tare || VT[x.vtype].tare,
-    orders: x.orders.map(o => Object.assign(E.cleanOrderInfo(o), { no: norm(o.no), customer: String(o.customer || '').trim(), lines: o.lines.map(l => ({ pid: l.pid, qty: +l.qty })) })),
+    orders: x.orders.map(o => Object.assign(E.cleanOrderInfo(o), { no: norm(o.no), customer: String(o.customer || '').trim(), lines: o.lines.map(l => Object.assign({ pid: l.pid, qty: +l.qty }, E.cleanLineInfo(l))) })),
     info: E.cleanInfo(x.info),
     gs1: units.some(u => u.sscc),
     units, status: 'ATANDI', plan: null, step: 0, photos: [], weigh: null, sealCheck: null, errors: 0, log: [], times: { created: Date.now() }
@@ -183,6 +183,12 @@ function infoErrors(info, ctx, except) {
 }
 const PRIV = E.INFO_FIELDS.filter(f => f.priv).map(f => f.k);
 const pubInfo = i => { const o = Object.assign({}, i); PRIV.forEach(k => delete o[k]); return o; };
+const OPRIV = E.ORDER_FIELDS.filter(f => f.priv).map(f => f.k);
+const pubOrder = o => { const c = Object.assign({}, o); OPRIV.forEach(k => delete c[k]); return c; };
+// Formdan gelen siparişleri kurallar için temizler
+const cleanOrders = orders => (Array.isArray(orders) ? orders : []).map(o => Object.assign(E.cleanOrderInfo(o), { no: norm(o.no),
+  lines: (Array.isArray(o.lines) ? o.lines : []).map(l => Object.assign({ pid: l.pid }, E.cleanLineInfo(l))) }));
+const orderErrors = orders => E.validateOrders(orders, { today: todayTR(), products: db.products }).errors;
 
 /* ---------- görünüm (role göre filtre) ---------- */
 function view(u) {
@@ -193,7 +199,7 @@ function view(u) {
   // Kişisel ve ticari bilgiler (TCKN, VKN, ofis notu) yalnızca ofiste kalır (KVKK)
   if (u.role !== 'ofis') sh = sh.map(s => {
     const info = pubInfo(s.info || {}); if (s.status !== 'SEVK') delete info.seal2;
-    return Object.assign({}, s, { seal: s.status === 'SEVK' ? s.seal : null, info });
+    return Object.assign({}, s, { seal: s.status === 'SEVK' ? s.seal : null, info, orders: s.orders.map(pubOrder) });
   });
   return { me: pubUser(u), products: db.products, users: db.users.map(pubUser), shipments: sh, version, demo: DEMO,
     gs1: u.role === 'ofis' ? { prefix: db.settings.gs1Prefix, ext: db.settings.gs1Ext, next: db.settings.ssccNext } : undefined };
@@ -234,6 +240,7 @@ function validateNew(d) {
   if (usedSeals().has(norm(d.seal))) e.push('Bu mühür numarası daha önce kullanılmış.');
   if (d.info != null && (typeof d.info !== 'object' || Array.isArray(d.info))) e.push('Araç bilgileri geçersiz.');
   else e.push(...infoErrors(E.cleanInfo(d.info), { plate: d.plate, seal: d.seal, adr: hasAdr(d.orders) }));
+  if (Array.isArray(d.orders) && d.orders.every(o => Array.isArray(o.lines))) e.push(...orderErrors(cleanOrders(d.orders)));
   return e;
 }
 
@@ -292,7 +299,7 @@ const ACTIONS = {
   start: { roles: ['yuklemeci'], fn(s, u) {
     if (s.status !== 'HAZIR') return err('Tüm ürünler doğrulanmadan yükleme başlatılamaz.');
     if (openIssues(s).length) return err('Ofis kararı bekleyen sorun var. Karar verilmeden yükleme başlatılamaz.');
-    const p = E.makePlan(s.units, db.products, s.vtype);
+    const p = E.makePlan(s.units, db.products, s.vtype, s.orders);
     if (p.unplaced || p.overweight) return err('Plan oluşturulamadı: ' + p.warnings.join(' '));
     s.plan = p; s.status = 'YUKLENIYOR'; s.step = 0; s.times.loadStart = Date.now();
     log(s, u.name, `“Yükler Burada” onayı verildi. Yükleme planı: ${p.stats.stacks} istif, taban ${pct(p.stats.floor)}, hacim ${pct(p.stats.volume)}.`, 'ok');
@@ -410,8 +417,15 @@ const ACTIONS = {
     // Plaka biçimi yalnızca plaka değiştiyse denetlenir (eski kayıtlar bozulmasın)
     if (b.info !== undefined || plate !== s.plate) e.push(...infoErrors(info, { plate: plate !== s.plate ? plate : '', seal, adr: hasAdr(s.orders) }, s));
     const oInfo = {};
-    if (b.orderInfo && typeof b.orderInfo === 'object') for (const o of s.orders) if (b.orderInfo[o.no]) oInfo[o.no] = E.cleanOrderInfo(b.orderInfo[o.no]);
-    if (!e.length) { const p = E.makePlan(s.units, db.products, vtype); if (p.unplaced || p.overweight) e.push('Araç kapasitesi yetersiz: ' + p.warnings.join(' ')); }
+    if (b.orderInfo && typeof b.orderInfo === 'object') for (const o of s.orders) {
+      const x = b.orderInfo[o.no]; if (!x || typeof x !== 'object') continue;
+      oInfo[o.no] = { info: E.cleanOrderInfo(x), lines: o.lines.map((l, i) => Array.isArray(x.lines) ? E.cleanLineInfo(x.lines[i]) : E.cleanLineInfo(l)) };
+    }
+    // düzenleme sonrası siparişler: kurallar ve plan bunlarla denetlenir
+    const nextOrders = s.orders.map(o => { const x = oInfo[o.no]; if (!x) return o;
+      return Object.assign({}, x.info, { no: o.no, customer: o.customer, lines: o.lines.map((l, i) => Object.assign({ pid: l.pid, qty: l.qty }, x.lines[i])) }); });
+    if (Object.keys(oInfo).length) e.push(...orderErrors(nextOrders));
+    if (!e.length) { const p = E.makePlan(s.units, db.products, vtype, nextOrders); if (p.unplaced || p.overweight) e.push('Araç kapasitesi yetersiz: ' + p.warnings.join(' ')); }
     if (e.length) return err(e.join(' '));
     const ch = [];
     if (plate !== s.plate) ch.push(`plaka ${s.plate} → ${plate}`);
@@ -422,11 +436,12 @@ const ACTIONS = {
     const old = s.info || {}, lbl = Object.fromEntries(E.INFO_FIELDS.map(f => [f.k, f.l.replace(/ \(.*\)$/, '')]));
     const ik = [...new Set([...Object.keys(old), ...Object.keys(info)])].filter(k => JSON.stringify(old[k]) !== JSON.stringify(info[k]));
     if (ik.length) ch.push('bilgiler: ' + ik.map(k => lbl[k] || k).join(', '));
-    const ok2 = Object.keys(oInfo).filter(no => { const o = s.orders.find(x => x.no === no); return E.ORDER_FIELDS.some(f => (o[f.k] || '') !== (oInfo[no][f.k] || '')); });
+    const sig = o => JSON.stringify([E.ORDER_FIELDS.map(f => o[f.k] ?? null), o.lines.map(l => E.LINE_FIELDS.map(f => l[f.k] ?? null))]);
+    const ok2 = s.orders.filter((o, i) => sig(o) !== sig(nextOrders[i])).map(o => o.no);
     if (ok2.length) ch.push('sipariş bilgileri: ' + ok2.join(', '));
     if (!ch.length) return warn('Değişiklik yok.');
     Object.assign(s, { plate, vtype, loaderId: ld.id, loader: ld.name, seal, tare, info });
-    for (const no of ok2) { const o = s.orders.find(x => x.no === no); E.ORDER_FIELDS.forEach(f => delete o[f.k]); Object.assign(o, oInfo[no]); }
+    s.orders = nextOrders;
     log(s, u.name, `Araç bilgileri düzenlendi: ${ch.join(', ')}.`, 'warn');
     return ok('Araç bilgileri güncellendi.');
   } },
@@ -509,13 +524,13 @@ async function api(req, res, url) {
     const units = [];
     (b.orders || []).forEach((o, i) => { let n = 1; (o.lines || []).forEach(l => { for (let k = 0; k < Math.min(+l.qty || 0, 500); k++) units.push({ code: `O${i}-${n++}`, pid: l.pid, order: 'O' + i }); }); });
     if (!VT[b.vtype]) return send(res, 400, { error: 'Araç tipi geçersiz.' });
-    return send(res, 200, { plan: E.makePlan(units, db.products, b.vtype), units });
+    return send(res, 200, { plan: E.makePlan(units, db.products, b.vtype, (b.orders || []).map((o, i) => ({ no: 'O' + i, stopSeq: E.cleanOrderInfo(o).stopSeq }))), units });
   }
   if (p === '/api/shipments' && m === 'POST') {
     const b = await body(req);
     const e = validateNew(b); if (e.length) return send(res, 200, { errors: e });
     const s = newShipment(db, b, u.name);
-    const plan = E.makePlan(s.units, db.products, s.vtype);
+    const plan = E.makePlan(s.units, db.products, s.vtype, s.orders);
     if (plan.unplaced || plan.overweight) return send(res, 200, { errors: ['Araç kapasitesi yetersiz: ' + plan.warnings.join(' ')] });
     db.shipments.push(s); await changed();
     return send(res, 200, { ok: true, id: s.id });
