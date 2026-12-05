@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="yi-kantar-t">
   <title id="yi-kantar-t">Kantar</title>
-  <circle cx="12" cy="8.5" r="5.5"/>
-  <path d="M12 8.5 14.5 6"/>
-  <path d="M12 14v3"/>
-  <rect x="2.5" y="17" width="19" height="4" rx="1.5"/>
+  <circle cx="12" cy="5.5" r="2.5"/>
+  <path d="M7.2 9h9.6a1.5 1.5 0 0 1 1.45 1.1l2.6 9A1.5 1.5 0 0 1 19.4 21H4.6a1.5 1.5 0 0 1-1.45-1.9l2.6-9A1.5 1.5 0 0 1 7.2 9z"/>
+  <path d="M10 15h4"/>
 </svg>

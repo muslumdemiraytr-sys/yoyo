@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="yi-talimat-t">
+  <title id="yi-talimat-t">Talimat</title>
+  <rect x="8" y="2.5" width="8" height="4" rx="1"/>
+  <path d="M16 4.5h2a2 2 0 0 1 2 2V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2"/>
+  <path d="M8.5 11.5h7M8.5 15.5h7M8.5 19h4"/>
+</svg>

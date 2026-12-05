@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
-  <!-- Kullanim: <svg class="yi" width="24" height="24"><use href="img/ikonlar/sprite.svg#yi-kamyon"/></svg> -->
+  <!-- tools/ikon_build.py ile üretilir; elle düzenlemeyin. Kullanım: <svg class="yi"><use href="#yi-kamyon"/></svg> -->
   <symbol id="yi-kamyon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <title>Kamyon</title>
     <path d="M5 18H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v12"/>
@@ -15,9 +15,9 @@
   </symbol>
   <symbol id="yi-palet" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <title>Palet</title>
-    <rect x="6" y="3" width="12" height="10" rx="1.5"/>
-    <path d="M10.5 3v3.5h3V3"/>
-    <path d="M2.5 16h19M2.5 20.5h19M5 16v4.5M12 16v4.5M19 16v4.5"/>
+    <path d="M5 15V5a1.5 1.5 0 0 1 1.5-1.5h11A1.5 1.5 0 0 1 19 5v10"/>
+    <path d="M10 3.5V8h4V3.5"/>
+    <path d="M2.5 15h19M2.5 20.5h19M4.5 15v5.5M12 15v5.5M19.5 15v5.5"/>
   </symbol>
   <symbol id="yi-forklift" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <title>Forklift</title>
@@ -36,29 +36,26 @@
   </symbol>
   <symbol id="yi-kantar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <title>Kantar</title>
-    <circle cx="12" cy="8.5" r="5.5"/>
-    <path d="M12 8.5 14.5 6"/>
-    <path d="M12 14v3"/>
-    <rect x="2.5" y="17" width="19" height="4" rx="1.5"/>
+    <circle cx="12" cy="5.5" r="2.5"/>
+    <path d="M7.2 9h9.6a1.5 1.5 0 0 1 1.45 1.1l2.6 9A1.5 1.5 0 0 1 19.4 21H4.6a1.5 1.5 0 0 1-1.45-1.9l2.6-9A1.5 1.5 0 0 1 7.2 9z"/>
+    <path d="M10 15h4"/>
   </symbol>
   <symbol id="yi-muhur" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <title>Mühür</title>
-    <path d="M14.9 11A5.6 5.6 0 1 0 11 14.9"/>
-    <rect x="11" y="11" width="10.5" height="10.5" rx="2"/>
-    <circle cx="13.75" cy="13.75" r="0.5"/>
-    <path d="M14.5 18h4"/>
+    <path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76z"/>
+    <path d="m9 12 2 2 4-4"/>
   </symbol>
   <symbol id="yi-plan-ustten" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <title>Yükleme planı (üstten)</title>
-    <rect x="2" y="7" width="13" height="10" rx="1.5"/>
-    <path d="M17 8h2.5a2.5 2.5 0 0 1 2.5 2.5v3a2.5 2.5 0 0 1-2.5 2.5H17z"/>
-    <path d="M4 4.5h3M10 4.5h3M4 19.5h3M10 19.5h3"/>
-    <path d="M8.5 10v4"/>
+    <rect x="2" y="6" width="14.5" height="12" rx="1.5"/>
+    <path d="M16.5 8.5h3.2l2.3 2v3l-2.3 2h-3.2"/>
+    <path d="M3.5 3.5h3M10 3.5h3M3.5 20.5h3M10 20.5h3"/>
+    <path d="M7 6v12M11.5 6v6M2 12h9.5"/>
   </symbol>
   <symbol id="yi-sorun-uyari" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <title>Sorun bildirimi</title>
-    <path d="M12 3.5 21.5 20h-19z"/>
-    <path d="M12 10v4"/>
+    <path d="M10.3 4.2 2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/>
+    <path d="M12 9.5v4"/>
     <path d="M12 17h.01"/>
   </symbol>
   <symbol id="yi-excel-ice-aktar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -78,5 +75,95 @@
     <circle cx="14" cy="12" r="7.5"/>
     <path d="m10.8 12.2 2.2 2.2 4.2-4.4"/>
     <path d="M2 8.5h2.5M2 12h1.5M2 15.5h2.5"/>
+  </symbol>
+  <symbol id="yi-kvkk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Kişisel veri gizliliği (KVKK)</title>
+    <path d="M12 21.5s7.5-3.2 7.5-9.5V5.5L12 2.5l-7.5 3V12c0 6.3 7.5 9.5 7.5 9.5z"/>
+    <rect x="9" y="11" width="6" height="5" rx="1"/>
+    <path d="M10.25 11V9.75a1.75 1.75 0 0 1 3.5 0V11"/>
+  </symbol>
+  <symbol id="yi-dogru-yuk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Doğru yük</title>
+    <path d="M12 21.5s7.5-3.2 7.5-9.5V5.5L12 2.5l-7.5 3V12c0 6.3 7.5 9.5 7.5 9.5z"/>
+    <path d="m8.8 12 2.2 2.2 4.2-4.4"/>
+  </symbol>
+  <symbol id="yi-cevrimdisi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Çevrimdışı</title>
+    <path d="M12 19.5h.01"/>
+    <path d="M8.5 15.9a5 5 0 0 1 7 0"/>
+    <path d="M5 12.4a10 10 0 0 1 5.2-2.7"/>
+    <path d="M19 12.4a10 10 0 0 0-2-1.5"/>
+    <path d="M2 8.3a15 15 0 0 1 4.2-2.6"/>
+    <path d="M22 8.3a15 15 0 0 0-11.3-3.8"/>
+    <path d="m2.5 2.5 19 19"/>
+  </symbol>
+  <symbol id="yi-talimat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Talimat</title>
+    <rect x="8" y="2.5" width="8" height="4" rx="1"/>
+    <path d="M16 4.5h2a2 2 0 0 1 2 2V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2"/>
+    <path d="M8.5 11.5h7M8.5 15.5h7M8.5 19h4"/>
+  </symbol>
+  <symbol id="yi-bekliyor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Bekliyor</title>
+    <circle cx="12" cy="12" r="9.5"/>
+    <path d="M12 7v5l3.5 2"/>
+  </symbol>
+  <symbol id="yi-roller" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Roller</title>
+    <circle cx="9" cy="8" r="3.5"/>
+    <path d="M2.5 20.5v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1"/>
+    <path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/>
+    <path d="M21.5 20.5v-1a5 5 0 0 0-3.3-4.7"/>
+  </symbol>
+  <symbol id="yi-doldurma" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Doluluk</title>
+    <path d="M12 2.5 21.5 7 12 11.5 2.5 7z"/>
+    <path d="m2.5 12 9.5 4.5 9.5-4.5"/>
+    <path d="m2.5 17 9.5 4.5 9.5-4.5"/>
+  </symbol>
+  <symbol id="yi-kayit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Olay kaydı</title>
+    <path d="M3 12a9 9 0 1 0 2.7-6.4L3 8.3"/>
+    <path d="M3 3.5v4.8h4.8"/>
+    <path d="M12 7.5V12l3.2 1.8"/>
+  </symbol>
+  <symbol id="yi-kilit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Kilitli</title>
+    <rect x="4" y="10.5" width="16" height="11" rx="2"/>
+    <path d="M7.5 10.5V7a4.5 4.5 0 0 1 9 0v3.5"/>
+    <path d="M12 15v2.5"/>
+  </symbol>
+  <symbol id="yi-kamera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Fotoğraf</title>
+    <path d="M3 9a2 2 0 0 1 2-2h2l1.5-2.5h7L17 7h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+    <circle cx="12" cy="13.5" r="3.5"/>
+  </symbol>
+  <symbol id="yi-tema" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Tema</title>
+    <circle cx="12" cy="12" r="9.5"/>
+    <path d="M12 2.5a9.5 9.5 0 0 1 0 19z" fill="currentColor"/>
+  </symbol>
+  <symbol id="yi-grafik" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Rapor grafiği</title>
+    <path d="M3 3v16a2 2 0 0 0 2 2h16"/>
+    <path d="M8 17v-4M12.5 17V8M17 17v-6.5"/>
+  </symbol>
+  <symbol id="yi-tamam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Tamam</title>
+    <path d="M20 6 9 17l-5-5"/>
+  </symbol>
+  <symbol id="yi-uyari" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Uyarı</title>
+    <circle cx="12" cy="12" r="9.5"/>
+    <path d="M12 7.5v5"/>
+    <path d="M12 16.5h.01"/>
+  </symbol>
+  <symbol id="yi-kapat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>Kapat</title>
+    <path d="M18 6 6 18M6 6l12 12"/>
+  </symbol>
+  <symbol id="yi-ileri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <title>İleri</title>
+    <path d="m9 18 6-6-6-6"/>
   </symbol>
 </svg>
