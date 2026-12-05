@@ -2,6 +2,7 @@
 'use strict';
 const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, ssccText, live, openIssues, ISSUE } = YE;
 const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır'];
+const STEPIC = ['kamyon', 'barkod-okut', 'forklift', 'kantar', 'muhur', 'sevk-tamam'];
 const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6 };
 const ROLE = { ofis: 'Ofis', yuklemeci: 'Yüklemeci', forklift: 'Forklift Operatörü' };
 const TABS = { ofis: [['ofis', 'Ofis Paneli'], ['rapor', 'Raporlar']], yuklemeci: [['gorev', 'Görevlerim']], forklift: [['forklift', 'Forklift Ekranı']] };
@@ -117,7 +118,19 @@ async function login(f) {
   await start();
 }
 async function logout() { try { await api('POST', '/api/logout'); } catch (e) {} st = null; showLogin(); }
+/* ---------- ikonlar ve illüstrasyonlar (public/img) ---------- */
+// Sprite ve illüstrasyonlar sayfaya satır içi eklenir: renkler temadan (currentColor) gelir
+const ILL = {};
+const ic = n => `<svg class="yi" aria-hidden="true" focusable="false"><use href="#yi-${n}"/></svg>`;
+const ill = (n, w) => ILL[n] ? `<div class="ill" style="max-width:${w || 260}px" aria-hidden="true">${ILL[n]}</div>` : '';
+async function loadArt() {
+  const get = u => fetch(u).then(r => r.ok ? r.text() : '').catch(() => '');
+  const [sp, ...il] = await Promise.all(['img/ikonlar/sprite.svg', ...['bos-arac-listesi', 'yukleme-tamam', 'sorun-bekliyor'].map(n => 'img/illustrasyonlar/' + n + '.svg')].map(get));
+  if (sp) { const d = document.createElement('div'); d.innerHTML = sp; d.firstElementChild && document.body.prepend(d.firstElementChild); }
+  ['bos-arac-listesi', 'yukleme-tamam', 'sorun-bekliyor'].forEach((n, i) => { if (/^<svg/.test(il[i].trim())) ILL[n] = il[i].replace(/<title[^>]*>.*?<\/title>/s, '').replace(/ role="img" aria-labelledby="[^"]*"/, ''); });
+}
 async function start() {
+  await Promise.race([loadArt(), new Promise(r => setTimeout(r, 3000))]);
   try { await refresh(); connectLive(); } catch (e) { if (e.message !== 'auth') showLogin(); }
 }
 
@@ -156,7 +169,7 @@ const byId = id => st.shipments.find(s => s.id === id);
 function bar(a, b, okk) { return `<div class="progress${okk ? ' ok' : ''}"><i style="width:${b ? a / b * 100 : 0}%"></i></div>`; }
 function badge(s) { return `<span class="badge b-${s}">${STATUS[s]}</span>`; }
 function tags(p) { return (p.adr ? `<span class="tag t-adr">ADR ${esc(p.adr)}</span>` : '') + (p.fragile ? '<span class="tag t-fr">KIRILGAN</span>' : '') + (p.stack ? '<span class="tag t-st">İSTİFLENİR</span>' : ''); }
-function stepper(s) { const k = STEPIDX[s.status]; return `<div class="stepper">${STEPS.map((n, i) => `<div class="${i < k ? 'done' : i === k ? 'now' : ''}">${i < k ? '✓ ' : ''}${n}</div>`).join('')}</div>`; }
+function stepper(s) { const k = STEPIDX[s.status]; return `<div class="stepper">${STEPS.map((n, i) => `<div class="${i < k ? 'done' : i === k ? 'now' : ''}">${ic(STEPIC[i])}<span>${n}</span></div>`).join('')}</div>`; }
 function allPhotos(s) {
   const a = s.photos.map(p => ({ name: p.name, url: p.url, t: p.t, who: p.who }));
   if (s.weigh) a.push({ name: 'Kantar', url: s.weigh.url, t: s.weigh.t, who: s.weigh.who });
@@ -232,16 +245,16 @@ function photoPicker(key, label, demoText) {
   const d = ui.tmp[key];
   return `<div class="sub" style="margin-top:12px"><div class="row" style="justify-content:space-between"><b>${label}</b>${d ? '<span class="badge b-SEVK">Eklendi</span>' : '<span class="badge b-YUKLENIYOR">Gerekli</span>'}</div>
   ${d ? `<img src="${d}" alt="" style="max-width:220px;border-radius:10px;margin-top:8px;display:block">` : ''}
-  <div class="row" style="margin-top:8px"><button class="btn" onclick="pickPhoto(x=>{ui.tmp.${key}=x;render()})">📷 Fotoğraf çek / seç</button>
+  <div class="row" style="margin-top:8px"><button class="btn" onclick="pickPhoto(x=>{ui.tmp.${key}=x;render()})">${ic('kamera-kanit')}Fotoğraf çek / seç</button>
   ${st.demo ? `<button class="btn sm ghost" onclick="ui.tmp.${key}=demoPhoto(${J(demoText)});render()">Demo fotoğraf</button>` : ''}</div></div>`;
 }
 function photoPrompt(s, stg) {
   return `<div class="flash warn" style="font-weight:600">📷 Fotoğraf gerekli: <b>${stg.name}</b>. Fotoğraf eklenmeden yüklemeye devam edilemez.
-  <div class="row" style="margin-top:10px"><button class="btn" onclick="pickPhoto(x=>act(${J(s.id)},'photo',{stage:${J(stg.id)},data:x}))">📷 Fotoğraf çek / seç</button>
+  <div class="row" style="margin-top:10px"><button class="btn" onclick="pickPhoto(x=>act(${J(s.id)},'photo',{stage:${J(stg.id)},data:x}))">${ic('kamera-kanit')}Fotoğraf çek / seç</button>
   ${st.demo ? `<button class="btn sm ghost" onclick="act(${J(s.id)},'photo',{stage:${J(stg.id)},data:demoPhoto(${J(stg.name + '\n' + s.plate)})})">Demo fotoğraf</button>` : ''}</div></div>`;
 }
 function scanForm(fn) {
-  return `<form class="scan" onsubmit="event.preventDefault();${fn}(this.c.value);this.c.value=''"><input id="scanIn" name="c" autocomplete="off" autocapitalize="characters" placeholder="Barkodu okutun veya yazın + Enter"><button class="btn primary">Okut</button><button type="button" class="btn" onclick="camScan(${fn})" title="Kamerayla okut" aria-label="Kamerayla okut">📷</button></form>`;
+  return `<form class="scan" onsubmit="event.preventDefault();${fn}(this.c.value);this.c.value=''"><input id="scanIn" name="c" autocomplete="off" autocapitalize="characters" placeholder="Barkodu okutun veya yazın + Enter"><button class="btn primary">Okut</button><button type="button" class="btn" onclick="camScan(${fn})" title="Kamerayla okut" aria-label="Kamerayla okut">${ic('kamera-kanit')}</button></form>`;
 }
 
 /* =================== OFİS =================== */
@@ -258,11 +271,11 @@ function vOffice() {
       <td>${badge(s.status)}${oi ? ` <span class="tag t-adr" title="Ofis kararı bekliyor">⚠ ${oi} sorun</span>` : ''}${s.errors ? ` <span class="tag t-fr">${s.errors} hata</span>` : ''}</td>
       <td><small>${prep ? 'Doğrulama' : 'Yükleme'} ${prep ? sc : ld}/${n}</small>${bar(prep ? sc : ld, n, s.status === 'SEVK')}</td>
       <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button><button class="btn sm" onclick="printLabels(${J(s.id)})">Etiket</button></div></td></tr>`; }).join('')}
-    </tbody></table></div>` : '<div class="empty">Henüz araç ataması yok.</div>'}
+    </tbody></table></div>` : `<div class="empty">${ill('bos-arac-listesi', 220)}Henüz araç ataması yok.</div>`}
   </div>
 
   <div class="card">
-    <div class="card-h"><h2>Yeni Araç Ataması</h2><div class="row"><button class="btn sm" onclick="importOrdersUI()">Excel/CSV'den sipariş al</button><button class="btn sm ghost" onclick="templateOrders()">Şablon</button><button class="btn sm ghost" onclick="ui.draft=blankDraft();ui.preview=null;ui.draftErr=null;render()">Formu temizle</button></div></div>
+    <div class="card-h"><h2>Yeni Araç Ataması</h2><div class="row"><button class="btn sm" onclick="importOrdersUI()">${ic('excel-ice-aktar')}Excel/CSV'den sipariş al</button><button class="btn sm ghost" onclick="templateOrders()">Şablon</button><button class="btn sm ghost" onclick="ui.draft=blankDraft();ui.preview=null;ui.draftErr=null;render()">Formu temizle</button></div></div>
     <div class="grid g4">
       <div><label>Plaka</label><input value="${esc(d.plate)}" oninput="ui.draft.plate=this.value" placeholder="34 ABC 123"></div>
       <div><label>Araç tipi</label><select onchange="ui.draft.vtype=this.value;render()">${Object.entries(VT).map(([k, v]) => `<option value="${k}" ${d.vtype === k ? 'selected' : ''}>${v.name} · maks ${fmt(v.max)} kg</option>`).join('')}</select></div>
@@ -289,7 +302,7 @@ function vOffice() {
   </div>
 
   <div class="card">
-    <div class="card-h"><h2>Ürün Kartları</h2><div class="row"><span class="muted">${st.products.length} ürün</span><button class="btn sm" onclick="importProductsUI()">Excel/CSV'den ürün al</button><button class="btn sm ghost" onclick="templateProducts()">Şablon</button></div></div>
+    <div class="card-h"><h2>Ürün Kartları</h2><div class="row"><span class="muted">${st.products.length} ürün</span><button class="btn sm" onclick="importProductsUI()">${ic('excel-ice-aktar')}Excel/CSV'den ürün al</button><button class="btn sm ghost" onclick="templateProducts()">Şablon</button></div></div>
     <div class="tbl" style="max-height:420px;overflow:auto"><table><thead><tr><th>Stok kodu</th><th>Ürün</th><th>Ölçü (cm)</th><th>Ağırlık</th><th>Özellik</th></tr></thead><tbody>
     ${st.products.map(p => `<tr><td>${esc(p.sku) || `<span class="muted">${p.id}</span>`}</td><td>${esc(p.name)}</td><td>${p.l}×${p.w}×${p.h}</td><td>${fmt(p.kg)} kg</td><td>${tags(p) || '<span class="muted">—</span>'}</td></tr>`).join('')}
     </tbody></table></div>
@@ -393,7 +406,7 @@ function detail(id) {
       <tr><td>Kantar</td><td>${s.weigh ? `${fmt(s.weigh.kg)} kg (beklenen ${fmt(s.weigh.expected)} · sapma ${s.weigh.diff >= 0 ? '+' : ''}${fmt(s.weigh.diff * 100)}%)${s.weigh.note ? '<br><small>Not: ' + esc(s.weigh.note) + '</small>' : ''}` : '—'}</td></tr>
       <tr><td>Mühür</td><td>${s.sealCheck ? `${esc(s.sealCheck.no)} · ${fdt(s.sealCheck.t)}` : '—'}</td></tr></tbody></table></div>
   </div>
-  <h3 style="margin:16px 0 8px">${s.plan ? 'Yükleme planı' : 'Ön plan (“Yükler Burada” onayıyla kesinleşir)'}</h3>
+  <h3 style="margin:16px 0 8px" class="ih">${ic('plan-ustten')}${s.plan ? 'Yükleme planı' : 'Ön plan (“Yükler Burada” onayıyla kesinleşir)'}</h3>
   ${planSummary(p)}${planSVG(s, p, s.status === 'YUKLENIYOR' && s.plan ? (s.plan.seq[s.step] || {}).code : null)}
   <h3 style="margin:16px 0 8px">Fotoğraf kanıtları</h3>
   <div class="photos">${allPhotos(s).map(photoTile).join('') || '<span class="muted">Henüz fotoğraf yok.</span>'}</div>
@@ -401,8 +414,8 @@ function detail(id) {
   <div class="log">${[...s.log].reverse().map(l => `<div><time>${fdt(l.t)}</time><span class="${l.type}"><b>${esc(l.who)}:</b> ${esc(l.msg)}</span></div>`).join('')}</div>
   <div class="row" style="margin-top:16px;justify-content:space-between">
     <button class="btn" onclick="delShipment(${J(s.id)},${J(s.plate)})">Kaydı sil</button>
-    <div class="row"><button class="btn" onclick="deliveryReport(${J(s.id)})">${s.status === 'SEVK' ? 'Teslim raporu (PDF)' : 'Taslak rapor (PDF)'}</button>
-    <button class="btn primary" onclick="printLabels(${J(s.id)})">Barkod etiketlerini yazdır</button></div></div>`);
+    <div class="row"><button class="btn" onclick="deliveryReport(${J(s.id)})">${ic('rapor-pdf')}${s.status === 'SEVK' ? 'Teslim raporu (PDF)' : 'Taslak rapor (PDF)'}</button>
+    <button class="btn primary" onclick="printLabels(${J(s.id)})">${ic('barkod-okut')}Barkod etiketlerini yazdır</button></div></div>`);
 }
 /* ---------- istisnalar ---------- */
 function issuePanel(s) {
@@ -469,7 +482,7 @@ async function sendIssue(id, f) {
 }
 function issueBanner(s) {
   const oi = openIssues(s); if (!oi.length) return '';
-  return `<div class="flash warn">⚠ Ofis kararı bekleniyor: ${oi.map(u => `<b>${esc(u.code)}</b> (${ISSUE[u.issue.type]})`).join(', ')}</div>`;
+  return `<div class="flash warn wait">${ill('sorun-bekliyor', 120)}<div>⚠ Ofis kararı bekleniyor: ${oi.map(u => `<b>${esc(u.code)}</b> (${ISSUE[u.issue.type]})`).join(', ')}</div></div>`;
 }
 
 // SSCC'li birimlerde GS1-128 (AI 00) etiketi, diğerlerinde iç kod (Code 128) basılır
@@ -596,7 +609,7 @@ function vLoader() {
   const mine = st.shipments;
   if (!mine.find(s => s.id === ui.shipSel)) { const a = mine.find(s => s.status !== 'SEVK') || mine[mine.length - 1]; ui.shipSel = a ? a.id : null; }
   const s = byId(ui.shipSel);
-  return `<div class="grid g3" style="margin-bottom:16px">${[...mine].reverse().map(x => `<div class="list-item ${x.id === ui.shipSel ? 'sel' : ''}" onclick="ui.shipSel=${J(x.id)};ui.flash=null;ui.tmp={};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name} · ${live(x).length} birim${openIssues(x).length ? ' · ⚠' : ''}</small></div>${badge(x.status)}</div>`).join('') || '<div class="card empty">Size atanmış araç yok. Ofis atama yaptığında burada görünecek.</div>'}</div>
+  return `<div class="grid g3" style="margin-bottom:16px">${[...mine].reverse().map(x => `<div class="list-item ${x.id === ui.shipSel ? 'sel' : ''}" onclick="ui.shipSel=${J(x.id)};ui.flash=null;ui.tmp={};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name} · ${live(x).length} birim${openIssues(x).length ? ' · ⚠' : ''}</small></div>${badge(x.status)}</div>`).join('') || `<div class="card empty" style="grid-column:1/-1">${ill('bos-arac-listesi')}Size atanmış araç yok. Ofis atama yaptığında burada görünecek.</div>`}</div>
   ${s ? loaderFlow(s) : ''}`;
 }
 function loaderFlow(s) {
@@ -605,7 +618,7 @@ function loaderFlow(s) {
     const sc = L.filter(u => u.scanned).length, next = L.find(u => !u.scanned && !u.issue);
     body = `<h3>1 · Hazırlık alanı barkod doğrulama</h3><p class="muted" style="margin-top:4px">Hazırlık alanındaki tüm yüklerin barkodunu okutun. Tüm ürünler doğrulanmadan yükleme başlatılamaz.</p>
     ${flashHTML(s)}${issueBanner(s)}${s.status === 'ATANDI' ? scanForm('prepScan') : ''}
-    <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b><div class="row">${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.sscc ? '(00)' + next.sscc : next.code)})">Demo: sıradaki barkodu okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)})">⚠ Sorun bildir</button></div></div>${bar(sc, n, sc === n)}
+    <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b><div class="row">${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.sscc ? '(00)' + next.sscc : next.code)})">Demo: sıradaki barkodu okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)})">${ic('sorun-uyari')}Sorun bildir</button></div></div>${bar(sc, n, sc === n)}
     ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no); return `<div class="sub" style="margin-top:12px"><b>${esc(o.no)}</b> · ${esc(o.customer)} <small>(${us.filter(u => u.scanned && !u.removed).length}/${us.filter(u => !u.removed).length})</small>
       <div class="units">${us.map(u => `<span class="u ${u.removed ? 'rm' : u.issue ? 'iss' : u.scanned ? 'on' : ''}" title="${esc(prod(u.pid).name)}${u.sscc ? ' · SSCC ' + esc(u.sscc) : ''}${u.removed ? ' · çıkarıldı' : u.issue ? ' · ' + ISSUE[u.issue.type] : ''}">${u.removed ? '✕ ' : u.issue ? '⚠ ' : u.scanned ? '✓ ' : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
     <button class="btn accent lg" style="margin-top:16px" ${s.status === 'HAZIR' && !openIssues(s).length ? '' : 'disabled'} onclick="act(${J(s.id)},'start')">✓ Yükler Burada · yükleme planını başlat</button>`;
@@ -626,11 +639,11 @@ function loaderFlow(s) {
     <button class="btn primary lg" style="margin-top:14px" onclick="act(${J(s.id)},'weigh',{kg:ui.tmp.wkg,note:ui.tmp.wnote,photo:ui.tmp.wphoto})">Kantar sonucunu kaydet</button>`;
   } else if (s.status === 'TARTILDI') {
     body = `<h3>4 · Mühür</h3><p class="muted" style="margin-top:4px">Ofisin verdiği mührü takın, üzerindeki numarayı okutun veya girin ve takılı mührün fotoğrafını çekin.</p>${flashHTML(s)}
-    <div class="scan"><input placeholder="Mühür numarası" value="${esc(ui.tmp.seal || '')}" oninput="ui.tmp.seal=this.value" autocapitalize="characters"><button class="btn" onclick="camScan(c=>{ui.tmp.seal=c;render()})" aria-label="Kamerayla okut">📷</button></div>
+    <div class="scan"><input placeholder="Mühür numarası" value="${esc(ui.tmp.seal || '')}" oninput="ui.tmp.seal=this.value" autocapitalize="characters"><button class="btn" onclick="camScan(c=>{ui.tmp.seal=c;render()})" aria-label="Kamerayla okut">${ic('kamera-kanit')}</button></div>
     ${photoPicker('sphoto', 'Mühür fotoğrafı', 'Mühür\n' + s.plate)}
     <button class="btn ok lg" style="margin-top:14px" onclick="act(${J(s.id)},'seal',{no:ui.tmp.seal,photo:ui.tmp.sphoto})">Mührü doğrula ve aracı sevke hazırla</button>`;
   } else {
-    body = `${flashHTML(s)}<div class="flash ok" style="font-size:20px">✓ ${esc(s.plate)} Sevke Hazır</div>
+    body = `${flashHTML(s)}${ill('yukleme-tamam', 240)}<div class="flash ok" style="font-size:20px">✓ ${esc(s.plate)} Sevke Hazır</div>
     <div class="grid g4"><div class="kpi"><small>Birim</small><b>${n}</b></div><div class="kpi"><small>Kantar</small><b>${fmt(s.weigh.kg)} kg</b></div><div class="kpi"><small>Mühür</small><b style="font-size:18px">${esc(s.sealCheck.no)}</b></div><div class="kpi"><small>Toplam süre</small><b>${mins(s.times.created, s.times.sealed) ?? '—'} dk</b></div></div>
     <div class="photos" style="margin-top:14px">${allPhotos(s).map(photoTile).join('')}</div>`;
   }
@@ -644,7 +657,7 @@ function vForklift() {
   if (!act_.find(s => s.id === ui.flSel)) ui.flSel = act_[0] ? act_[0].id : null;
   const s = byId(ui.flSel);
   const head = `<div class="grid g3" style="margin-bottom:16px">${act_.map(x => `<div class="list-item ${x.id === ui.flSel ? 'sel' : ''}" onclick="ui.flSel=${J(x.id)};ui.flash=null;render()"><div><b>${esc(x.plate)}</b><br><small>${esc(x.loader)} · ${live(x).filter(u => u.loaded).length}/${live(x).length}</small></div>${badge(x.status)}</div>`).join('')}</div>`;
-  if (!s) return head + `<div class="card empty">Şu anda yüklemesi başlatılmış araç yok.<br><small>Yüklemeci “Yükler Burada” onayını verdiğinde plan burada otomatik açılır.</small></div>`;
+  if (!s) return head + `<div class="card empty">${ill('bos-arac-listesi')}Şu anda yüklemesi başlatılmış araç yok.<br><small>Yüklemeci “Yükler Burada” onayını verdiğinde plan burada otomatik açılır.</small></div>`;
   const seq = s.plan.seq, cur = seq[s.step], pp = pendingPhoto(s), n = seq.length;
   let main;
   if (pp) main = photoPrompt(s, pp);
