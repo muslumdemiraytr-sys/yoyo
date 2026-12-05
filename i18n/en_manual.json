@@ -293,5 +293,9 @@
  "Teslim raporu (PDF)": "Delivery report (PDF)",
  "← SOL": "← LEFT",
  "SAĞ →": "RIGHT →",
- "+{0} m boş": "+{0} m empty"
+ "+{0} m boş": "+{0} m empty",
+ "Fotoğraf ekle": "Add photo",
+ "Fotoğraf eklendi": "Photo added",
+ "Henüz raporlanacak araç yok.": "No vehicles to report yet.",
+ "İlk araç atandığında özet, performans ve olay kayıtları burada görünür.": "Once the first vehicle is assigned, the summary, performance and event log appear here."
 }
