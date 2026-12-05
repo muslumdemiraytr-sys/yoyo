@@ -155,7 +155,9 @@ function pageHead() {
   const sh = st.shipments, activeN = sh.filter(s => s.status !== 'SEVK').length, loading = sh.filter(s => s.status === 'YUKLENIYOR').length;
   const first = st.me.name.split(' ')[0];
   const H = {
-    ofis: ['Ofis paneli', `Bugün <span class="hl">${activeN} araç</span> sahada`, 'Araç atayın, yükleme planını önizleyin, her adımı canlı izleyin.'],
+    ofis: activeN ? ['Ofis paneli', `Sahada <span class="hl">${activeN} araç</span> var`, 'Araç atayın, yükleme planını önizleyin, her adımı canlı izleyin.']
+      : sh.length ? ['Ofis paneli', `Tüm araçlar <span class="hl">sevke hazır</span>`, 'Sahada bekleyen araç yok. Aşağıdan yeni araç ataması yapabilirsiniz.']
+      : ['Ofis paneli', `Henüz <span class="hl">araç ataması</span> yok`, 'Aşağıdaki formdan ilk aracı atayın; yükleme planı ve saha adımları burada canlı görünür.'],
     rapor: ['Raporlar', `Operasyonu <span class="hl">ölçün</span>`, 'Süreler, engellenen hatalar, doluluk ve personel performansı.'],
     gorev: activeN ? ['Görevlerim', `Merhaba ${esc(first)}, <span class="hl">sıradaki araç</span> hazır`, 'Barkodları okutun, “Yükler Burada” onayını verin, kantar ve mühürle kapatın.']
       : sh.length ? ['Görevlerim', `Merhaba ${esc(first)}, tüm araçlar <span class="hl">sevke hazır</span>`, 'Bekleyen göreviniz yok. Ofis yeni araç atadığında burada otomatik görünür.']
