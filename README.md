@@ -58,6 +58,8 @@ Ardından Ofis Paneli → *Personel ve Erişim* bölümünden gerçek yüklemeci
 
 Giriş ekranının altında YOYO'nun ne olduğunu ve nasıl kullanıldığını anlatan ana sayfa bölümleri yer alır: YOYO nedir, kim ne yapar (ofis, yüklemeci, forklift), altı adımda bir sevkiyat, ilk gün yapılacaklar, özellikler ve sık sorulanlar. Giriş yaptıktan sonra aynı içerik her rolde **Nasıl kullanılır?** sekmesinde açılır. Türkçe ve İngilizce gösterilir.
 
+Ana sayfada hareketli öğeler vardır: döngüyle değişen başlık, kendi kendine oynayan yükleme demosu (barkod doğrulama → plana göre yerleştirme → kantar → mühür → sevke hazır), kayan yetenek şeridi ve kaydırınca beliren bölümler. Demo yalnızca ekranda görünürken oynar; cihazda "hareketi azalt" ayarı açıksa animasyonlar kapanır ve içerik sabit gösterilir.
+
 ## Akış
 
 1. **Ofis** aracı, plakayı, yüklemeciyi, mühür numarasını ve siparişleri atar; isterse sürücü, rampa randevusu, belge ve yük koşullarını da girer. Barkod etiketlerini yazdırır.
