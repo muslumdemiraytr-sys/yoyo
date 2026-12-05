@@ -293,6 +293,42 @@ textarea{resize:vertical}
 .hcta h2{color:#fff;margin:0 0 8px}
 .hcta p{color:#cfcde6;margin:0 0 20px}
 .hcta .btn{background:#85ced1;color:#14103f;border-color:#85ced1}
+/* panel hareketleri */
+#app.pm-enter>*{animation:pm-up .55s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(var(--i,0)*70ms - var(--pt,0ms))}
+#app.pm-enter .kpi,#app.pm-enter .list-item{animation:pm-up .5s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(120ms + var(--j,0)*55ms - var(--pt,0ms))}
+#app.pm-enter tbody tr{animation:pm-fade .45s ease both;animation-delay:calc(160ms + var(--j,0)*40ms - var(--pt,0ms))}
+#app.pm-enter .plan .st{animation:pm-pop .4s cubic-bezier(.34,1.56,.64,1) both;animation-delay:calc(250ms + var(--j,0)*35ms - var(--pt,0ms));transform-box:fill-box;transform-origin:center}
+#app.pm-enter .page-head .hl{background:linear-gradient(var(--lime),var(--lime)) no-repeat 0 0/0 100%;animation:pm-hl .7s cubic-bezier(.22,1,.36,1) forwards;animation-delay:calc(250ms - var(--pt,0ms))}
+#app.pm-enter .stepper div{animation:pm-fade .4s ease both;animation-delay:calc(var(--k,0)*60ms + 200ms - var(--pt,0ms))}
+.stepper div:nth-child(2){--k:1}.stepper div:nth-child(3){--k:2}.stepper div:nth-child(4){--k:3}.stepper div:nth-child(5){--k:4}.stepper div:nth-child(6){--k:5}
+#app.pm-enter .stepper div.now{animation:pm-fade .4s ease calc(var(--k,0)*60ms + 200ms - var(--pt,0ms)) both,pm-ring 2.2s ease-out 1s infinite}
+.stepper div.now{position:relative;box-shadow:0 0 0 0 color-mix(in srgb,var(--brand) 45%,transparent);animation:pm-ring 2.2s ease-out infinite}
+.kpi{transition:transform .2s,box-shadow .2s,border-color .2s}.kpi:hover{transform:translateY(-3px);box-shadow:var(--shadow);border-color:color-mix(in srgb,var(--ink) 25%,var(--line))}
+.btn{transition:transform .12s,background-color .15s,border-color .15s,box-shadow .15s}.btn:active{transform:scale(.96)}
+tbody tr{transition:background-color .2s}
+.ldot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:7px;vertical-align:1px;animation:pm-live 1.8s ease-out infinite}
+.pm-chg{animation:pm-chg 1.6s ease-out}.pm-chg .badge{animation:pm-pop .5s cubic-bezier(.34,1.56,.64,1)}
+.flash.pm-in.ok{animation:pm-pop .45s cubic-bezier(.34,1.56,.64,1)}
+.flash.pm-in.err{animation:pm-shake .45s cubic-bezier(.36,.07,.19,.97)}
+.flash.pm-in.warn{animation:pm-up .4s cubic-bezier(.22,1,.36,1)}
+.big-code.pm-in{animation:pm-slide .45s cubic-bezier(.22,1,.36,1)}
+#modal:not([hidden]){animation:pm-fade .2s ease}#modal:not([hidden]) .box{animation:pm-modal .32s cubic-bezier(.22,1,.36,1)}
+.pm-burst{position:fixed;left:50%;top:42%;width:0;height:0;z-index:60;pointer-events:none}
+.pm-burst b{position:absolute;left:-44px;top:-44px;width:88px;height:88px;border-radius:50%;background:var(--ok);color:#fff;font-size:44px;display:grid;place-items:center;box-shadow:0 12px 40px rgba(20,16,63,.3);animation:pm-check 1.4s cubic-bezier(.34,1.56,.64,1) both}
+.pm-burst i{position:absolute;left:-5px;top:-5px;width:10px;height:10px;border-radius:3px;background:var(--c);animation:pm-conf 1.2s cubic-bezier(.22,1,.36,1) both}
+@keyframes pm-up{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+@keyframes pm-fade{from{opacity:0}to{opacity:1}}
+@keyframes pm-pop{0%{opacity:0;transform:scale(.85)}100%{opacity:1;transform:none}}
+@keyframes pm-hl{to{background-size:100% 100%}}
+@keyframes pm-ring{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--brand) 45%,transparent)}70%,100%{box-shadow:0 0 0 9px transparent}}
+@keyframes pm-live{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 55%,transparent)}70%,100%{box-shadow:0 0 0 7px transparent}}
+@keyframes pm-chg{0%,30%{background-color:color-mix(in srgb,var(--lime) 55%,transparent)}}
+@keyframes pm-shake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(4px)}30%,50%,70%{transform:translateX(-7px)}40%,60%{transform:translateX(7px)}}
+@keyframes pm-slide{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes pm-modal{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes pm-check{0%{opacity:0;transform:scale(.3)}25%{opacity:1;transform:scale(1.08)}35%{transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:scale(.9)}}
+@keyframes pm-conf{0%{opacity:1;transform:rotate(var(--a)) translateY(0)}100%{opacity:0;transform:rotate(var(--a)) translateY(calc(-1*var(--r))) rotate(160deg)}}
+@media (prefers-reduced-motion:reduce){#app.pm-enter *,#app.pm-enter>*,.stepper div.now,.ldot,.pm-chg,.pm-chg .badge,.flash.pm-in,.big-code.pm-in,#modal:not([hidden]),#modal:not([hidden]) .box{animation:none!important}.kpi:hover,.btn:active{transform:none}.pm-burst{display:none}}
 /* ana sayfa hareketleri */
 .login-hero h1 .rot{display:block;position:relative;height:1.15em;overflow:hidden}
 .rot-w{display:block;white-space:nowrap}

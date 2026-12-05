@@ -165,12 +165,13 @@ function feedback(type) {
 }
 function toast(m) { const d = document.createElement('div'); d.textContent = m; $('#toast').appendChild(d); setTimeout(() => d.remove(), 3500); }
 // Mesaj yalnızca ait olduğu araç ve aşamada gösterilir
-const flashHTML = s => ui.flash && (!ui.flash.status || (s && ui.flash.id === s.id && ui.flash.status === s.status)) ? `<div class="flash ${ui.flash.type}">${esc(ui.flash.msg)}</div>` : '';
+const flashHTML = s => ui.flash && (!ui.flash.status || (s && ui.flash.id === s.id && ui.flash.status === s.status)) ? `<div class="flash fx ${ui.flash.type}">${esc(ui.flash.msg)}</div>` : '';
 
 /* ---------- giriş ---------- */
 async function showLogin() {
   if (es) { es.close(); es = null; }
   $('#head').hidden = true;
+  pm.stat = null; pm.flash = null; pm.code = null; pm.chg = {};
   $('#app').dataset.view = 'login';
   let users = [];
   try { users = await (await fetch('/api/login-users')).json(); } catch (e) {}
@@ -414,6 +415,71 @@ async function start() {
   try { await refresh(); connectLive(); } catch (e) { if (e.message !== 'auth') showLogin(); }
 }
 
+/* ---------- panel hareketleri ----------
+   Ekran her canlı güncellemede yeniden çizilir; bu yüzden hareket yalnızca bir şey değiştiğinde oynar:
+   sekmeye girişte kartlar sırayla belirir ve sayılar sayarak gelir, ilerleme çubukları eski değerden kayar,
+   durumu değişen araç satırı parlar, yeni uyarı/onay mesajı çıkar, forkliftte sıradaki yük kayarak gelir,
+   araç "Sevke Hazır" olunca kısa bir kutlama gösterilir. "Hareketi azalt" açıksa hiçbiri çalışmaz. */
+const pm = { stat: null, flash: null, code: null, at: 0, fAt: 0, cAt: 0, chg: {} };
+// kısa hareketi, araya giren yeniden çizimde kaldığı yerden sürdürür
+const pmKeep = (el, at, D, t) => { if (t - at < D) { el.classList.add('pm-in'); el.style.animationDelay = -Math.round(t - at) + 'ms'; } };
+function panelMotion(entered, prevBars) {
+  const app = $('#app'), quiet = calm(), t = performance.now();
+  if (entered) pm.at = t;
+  // giriş hareketi sürerken gelen canlı güncelleme yeni düğümleri kaldığı yerden sürdürür
+  const since = t - pm.at, going = !quiet && since < 1400;
+  app.classList.toggle('pm-enter', going);
+  app.style.setProperty('--pt', going ? Math.round(since) + 'ms' : '0ms');
+  // bitince sınıf kalkar: dolgu (fill) hover gibi etkileşim hareketlerini ezmesin
+  clearTimeout(pm.tm); if (going) { const at = pm.at; pm.tm = setTimeout(() => { if (pm.at === at) app.classList.remove('pm-enter'); }, 1500 - since); }
+  // durum değişiklikleri (ilk çizimde yalnızca kaydedilir)
+  const now = {}; st.shipments.forEach(s => { now[s.id] = s.status; });
+  const old = pm.stat; pm.stat = now;
+  if (!quiet && old) {
+    let shipped = false;
+    st.shipments.forEach(s => { if (old[s.id] && old[s.id] !== s.status && s.status === 'SEVK') shipped = true; });
+    st.shipments.forEach(s => { if (old[s.id] && old[s.id] !== s.status) pm.chg[s.id] = t; });
+    if (shipped && ui.tab !== 'rapor') pmBurst();
+  }
+  const fl = ui.flash; if (fl !== pm.flash) { pm.flash = fl; pm.fAt = t; }
+  const bc = app.querySelector('.big-code'), code = bc ? bc.textContent : null;
+  if (code !== pm.code) { if (!entered && code) pm.cAt = t; pm.code = code; }
+  if (quiet) return;
+  if (fl) app.querySelectorAll('.flash.fx').forEach(e => pmKeep(e, pm.fAt, 500, t));
+  if (bc) pmKeep(bc, pm.cAt, 500, t);
+  app.querySelectorAll('[data-sid]').forEach(el => { const at = pm.chg[el.dataset.sid]; if (at) { if (t - at < 1600) { el.classList.add('pm-chg'); el.style.animationDelay = -Math.round(t - at) + 'ms'; } else delete pm.chg[el.dataset.sid]; } });
+  if (going) {
+    [...app.children].forEach((e, i) => e.style.setProperty('--i', Math.min(i, 8)));
+    app.querySelectorAll('.kpi, .list-item').forEach((e, i) => e.style.setProperty('--j', Math.min(i, 10)));
+    app.querySelectorAll('tbody tr').forEach((e, i) => { if (i < 14) e.style.setProperty('--j', i); });
+    app.querySelectorAll('.plan .st').forEach((e, i) => e.style.setProperty('--j', Math.min(i, 24)));
+    app.querySelectorAll('.kpi b').forEach(e => pmCount(e, pm.at));
+  }
+  // ilerleme çubukları: girişte sıfırdan, güncellemede önceki genişlikten kayar
+  const bars = [...app.querySelectorAll('.progress i')];
+  bars.forEach((b, k) => {
+    const to = b.style.width, from = entered ? '0%' : prevBars[k];
+    if (from == null || from === to) return;
+    b.style.transition = 'none'; b.style.width = from; b.offsetWidth; b.style.transition = ''; b.style.width = to;
+  });
+}
+function pmCount(el, t0) {
+  const t = el.textContent, m = /\d[\d.,]*\d|\d/.exec(t); if (!m) return;
+  const en = LOC !== 'tr-TR', raw = m[0], clean = raw.split(en ? ',' : '.').join('').replace(en ? '.' : ',', '.'), v = parseFloat(clean);
+  if (!isFinite(v) || v <= 0) return;
+  const dp = (clean.split('.')[1] || '').length, f = x => x.toLocaleString(LOC, { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  if (f(v) !== raw) return; // plaka, mühür no gibi sayı olmayan değerlere dokunma
+  const pre = t.slice(0, m.index), post = t.slice(m.index + raw.length), D = 750;
+  if (performance.now() - t0 >= D) return;
+  const step = n => { if (!el.isConnected || el.textContent.indexOf(pre) !== 0) return; const k = Math.min(1, (n - t0) / D); el.textContent = pre + f(v * (1 - Math.pow(1 - k, 3))) + post; if (k < 1) requestAnimationFrame(step); };
+  step(performance.now());
+}
+function pmBurst() {
+  const b = document.createElement('div'); b.className = 'pm-burst'; b.setAttribute('aria-hidden', 'true'); b.dataset.noi18n = '';
+  b.innerHTML = '<b>✓</b>' + Array.from({ length: 18 }, (_, i) => `<i style="--a:${i * 20}deg;--r:${70 + (i % 3) * 28}px;--c:${['#85ced1', '#cfe86a', '#14103f'][i % 3]}"></i>`).join('');
+  document.body.appendChild(b); setTimeout(() => b.remove(), 1500);
+}
+
 /* ---------- çizim ---------- */
 function safeRender() {
   const a = document.activeElement;
@@ -424,12 +490,14 @@ function safeRender() {
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender) { pendingRender = false; safeRender(); } }, 0));
 function render() {
   if (!st) return;
+  const prevView = $('#app').dataset.view, prevBars = prevView === ui.tab ? [...document.querySelectorAll('#app .progress i')].map(i => { const w = i.parentNode.getBoundingClientRect().width; return w ? (i.getBoundingClientRect().width / w * 100).toFixed(2) + '%' : i.style.width; }) : [];
   $('#head').hidden = false;
   $('#meName').textContent = `${st.me.name} · ${ROLE[st.me.role]}`;
   $('#tabs').innerHTML = TABS[st.me.role].map(([k, n]) => `<button class="${ui.tab === k ? 'on' : ''}" onclick="go('${k}')">${n}</button>`).join('');
   $('#app').innerHTML = pageHead() + ({ ofis: vOffice, rapor: vReport, gorev: vLoader, forklift: vForklift, yardim: () => homeGuide(true) })[ui.tab]();
   $('#app').dataset.view = ui.tab;
   const si = $('#scanIn'); if (si && !matchMedia('(pointer:coarse)').matches) si.focus();
+  panelMotion(prevView !== ui.tab, prevBars);
 }
 function pageHead() {
   const sh = st.shipments, activeN = sh.filter(s => s.status !== 'SEVK').length, loading = sh.filter(s => s.status === 'YUKLENIYOR').length;
@@ -632,10 +700,10 @@ function vOffice() {
   const d = ui.draft, list = [...st.shipments].reverse(), loaders = st.users.filter(u => u.role === 'yuklemeci' && u.active);
   return `
   <div class="card">
-    <div class="card-h"><h2>Araçlar ve Sevkiyatlar</h2><span class="muted">${st.shipments.length} kayıt · canlı</span></div>
+    <div class="card-h"><h2>Araçlar ve Sevkiyatlar</h2><span class="muted"><i class="ldot" aria-hidden="true"></i>${st.shipments.length} kayıt · canlı</span></div>
     ${list.length ? `<div class="tbl"><table><thead><tr><th>Plaka</th><th>Araç</th><th>Yüklemeci</th><th>Siparişler</th><th>Durum</th><th>İlerleme</th><th></th></tr></thead><tbody>
     ${list.map(s => { const L = live(s), n = L.length, sc = L.filter(u => u.scanned).length, ld = L.filter(u => u.loaded).length, prep = s.status === 'ATANDI' || s.status === 'HAZIR', oi = openIssues(s).length;
-      return `<tr><td><b>${esc(s.plate)}</b></td><td>${VT[s.vtype].name}</td><td>${esc(s.loader)}</td><td>${s.orders.map(o => esc(o.no)).join(', ')}</td>
+      return `<tr data-sid="${esc(s.id)}" data-st="${s.status}"><td><b>${esc(s.plate)}</b></td><td>${VT[s.vtype].name}</td><td>${esc(s.loader)}</td><td>${s.orders.map(o => esc(o.no)).join(', ')}</td>
       <td>${badge(s.status)}${oi ? ` <span class="tag t-adr" title="Ofis kararı bekliyor">⚠ ${oi} sorun</span>` : ''}${s.errors ? ` <span class="tag t-fr">${s.errors} hata</span>` : ''}</td>
       <td><small>${prep ? 'Doğrulama' : 'Yükleme'} ${prep ? sc : ld}/${n}</small>${bar(prep ? sc : ld, n, s.status === 'SEVK')}</td>
       <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button><button class="btn sm" onclick="printLabels(${J(s.id)})">Etiket</button></div></td></tr>`; }).join('')}
@@ -1024,7 +1092,7 @@ function vLoader() {
   const mine = st.shipments;
   if (!mine.find(s => s.id === ui.shipSel)) { const a = mine.find(s => s.status !== 'SEVK') || mine[mine.length - 1]; ui.shipSel = a ? a.id : null; }
   const s = byId(ui.shipSel);
-  return `<div class="grid g3" style="margin-bottom:16px">${[...mine].reverse().map(x => `<div class="list-item ${x.id === ui.shipSel ? 'sel' : ''}" onclick="ui.shipSel=${J(x.id)};ui.flash=null;ui.tmp={};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name} · ${live(x).length} birim${openIssues(x).length ? ' · ⚠' : ''}</small></div>${badge(x.status)}</div>`).join('') || `<div class="card empty" style="grid-column:1/-1">${ill('bos-arac-listesi')}Size atanmış araç yok. Ofis atama yaptığında burada görünecek.</div>`}</div>
+  return `<div class="grid g3" style="margin-bottom:16px">${[...mine].reverse().map(x => `<div class="list-item ${x.id === ui.shipSel ? 'sel' : ''}" data-sid="${esc(x.id)}" data-st="${x.status}" onclick="ui.shipSel=${J(x.id)};ui.flash=null;ui.tmp={};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name} · ${live(x).length} birim${openIssues(x).length ? ' · ⚠' : ''}</small></div>${badge(x.status)}</div>`).join('') || `<div class="card empty" style="grid-column:1/-1">${ill('bos-arac-listesi')}Size atanmış araç yok. Ofis atama yaptığında burada görünecek.</div>`}</div>
   ${s ? loaderFlow(s) : ''}`;
 }
 function loaderFlow(s) {
@@ -1071,7 +1139,7 @@ function vForklift() {
   const act_ = st.shipments.filter(s => s.status === 'YUKLENIYOR');
   if (!act_.find(s => s.id === ui.flSel)) ui.flSel = act_[0] ? act_[0].id : null;
   const s = byId(ui.flSel);
-  const head = `<div class="grid g3" style="margin-bottom:16px">${act_.map(x => `<div class="list-item ${x.id === ui.flSel ? 'sel' : ''}" onclick="ui.flSel=${J(x.id)};ui.flash=null;render()"><div><b>${esc(x.plate)}</b><br><small>${esc(x.loader)} · ${live(x).filter(u => u.loaded).length}/${live(x).length}</small></div>${badge(x.status)}</div>`).join('')}</div>`;
+  const head = `<div class="grid g3" style="margin-bottom:16px">${act_.map(x => `<div class="list-item ${x.id === ui.flSel ? 'sel' : ''}" data-sid="${esc(x.id)}" data-st="${x.status}" onclick="ui.flSel=${J(x.id)};ui.flash=null;render()"><div><b>${esc(x.plate)}</b><br><small>${esc(x.loader)} · ${live(x).filter(u => u.loaded).length}/${live(x).length}</small></div>${badge(x.status)}</div>`).join('')}</div>`;
   if (!s) return head + `<div class="card empty">${ill('bos-arac-listesi')}Şu anda yüklemesi başlatılmış araç yok.<br><small>Yüklemeci “Yükler Burada” onayını verdiğinde plan burada otomatik açılır.</small></div>`;
   const seq = s.plan.seq, cur = seq[s.step], pp = pendingPhoto(s), n = seq.length;
   let main;
