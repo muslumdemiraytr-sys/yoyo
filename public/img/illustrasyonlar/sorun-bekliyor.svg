@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240" role="img" aria-labelledby="yil-sorun-bekliyor-t">
+  <title id="yil-sorun-bekliyor-t">Sorun bildirildi, ofis kararı bekleniyor</title>
+  <style>
+    .yil-ln{fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    .yil-dt{stroke-width:2}
+    .yil-ds{stroke-dasharray:2 9}
+    .yil-blob{fill:#85ced1;fill-opacity:.32}
+    .yil-ac{fill:#85ced1}
+    .yil-ak{fill:none;stroke:#14103f;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    .yil-dot{fill:currentColor}
+  </style>
+  <path class="yil-blob" d="M44 150c-8-52 34-94 96-98 64-4 128 12 136 64 8 50-30 84-112 86-70 2-112-6-120-52z"/>
+  <path class="yil-ln" d="M40 196h240"/>
+  <path class="yil-ln" d="M66 180h126M66 192h126M72 180v12M129 180v12M186 180v12"/>
+  <rect class="yil-ln" x="72" y="128" width="54" height="52" rx="4"/>
+  <rect class="yil-ln" x="132" y="128" width="54" height="52" rx="4"/>
+  <path class="yil-ln yil-dt" d="M92 128v14h14v-14M152 128v14h14v-14"/>
+  <g transform="rotate(-9 118 104)">
+    <rect class="yil-ln" x="92" y="80" width="54" height="46" rx="4"/>
+    <path class="yil-ln yil-dt" d="M112 80v13h14V80"/>
+    <path class="yil-ln yil-dt" d="m100 112 8-6 5 7 6-5"/>
+  </g>
+  <path class="yil-ac" d="M68 72 86 104H50z"/>
+  <path class="yil-ln" d="M68 72 86 104H50z"/>
+  <path class="yil-ak" d="M68 84v8M68 98.5h.01"/>
+  <path class="yil-ln" d="M214 50h56a14 14 0 0 1 14 14v18a14 14 0 0 1-14 14h-36l-14 14V96h-6a14 14 0 0 1-14-14V64a14 14 0 0 1 14-14z"/>
+  <circle class="yil-dot" cx="226" cy="73" r="4"/>
+  <circle class="yil-dot" cx="242" cy="73" r="4"/>
+  <circle class="yil-dot" cx="258" cy="73" r="4"/>
+  <circle class="yil-ac" cx="252" cy="148" r="20"/>
+  <circle class="yil-ln" cx="252" cy="148" r="20"/>
+  <path class="yil-ak" d="M252 137v11l7 5"/>
+  <circle class="yil-dot" cx="176" cy="54" r="3"/>
+  <path class="yil-ln yil-dt" d="M290 120v10M285 125h10"/>
+</svg>

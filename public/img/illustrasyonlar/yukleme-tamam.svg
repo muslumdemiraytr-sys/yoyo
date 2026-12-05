@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240" role="img" aria-labelledby="yil-yukleme-tamam-t">
+  <title id="yil-yukleme-tamam-t">Yükleme tamamlandı, sevke hazır</title>
+  <style>
+    .yil-ln{fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    .yil-dt{stroke-width:2}
+    .yil-ds{stroke-dasharray:2 9}
+    .yil-blob{fill:#85ced1;fill-opacity:.32}
+    .yil-ac{fill:#85ced1}
+    .yil-ak{fill:none;stroke:#14103f;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    .yil-dot{fill:currentColor}
+  </style>
+  <path class="yil-blob" d="M50 136c-6-50 40-86 104-88 62-2 120 18 124 70 4 46-36 76-112 78-66 2-110-14-116-60z"/>
+  <path class="yil-ln" d="M40 186h240"/>
+  <path class="yil-ln" d="M82 164H72a6 6 0 0 1-6-6V90a6 6 0 0 1 6-6h128a6 6 0 0 1 6 6v74"/>
+  <path class="yil-ln yil-dt" d="M84 104h104M84 124h104M84 144h104"/>
+  <path class="yil-ln" d="M206 108h28l18 22v30a4 4 0 0 1-4 4h-4"/>
+  <path class="yil-ln" d="M216 116h16l11 14h-27z"/>
+  <path class="yil-ln" d="M110 164h106"/>
+  <circle class="yil-ln" cx="96" cy="170" r="14"/>
+  <circle class="yil-ln" cx="230" cy="170" r="14"/>
+  <circle class="yil-dot" cx="96" cy="170" r="3.5"/>
+  <circle class="yil-dot" cx="230" cy="170" r="3.5"/>
+  <path class="yil-ln yil-dt" d="M66 110c-6 0-8 4-8 8"/>
+  <rect class="yil-ac" x="52" y="118" width="12" height="18" rx="3"/>
+  <rect class="yil-ln yil-dt" x="52" y="118" width="12" height="18" rx="3"/>
+  <path class="yil-ln" d="M20 100h26M28 152h18M16 170h30"/>
+  <circle class="yil-ac" cx="248" cy="62" r="24"/>
+  <circle class="yil-ln" cx="248" cy="62" r="24"/>
+  <path class="yil-ak" d="m237 62 8 8 15-16"/>
+  <path class="yil-ln yil-dt" d="M196 40v10M191 45h10"/>
+  <circle class="yil-dot" cx="286" cy="104" r="3"/>
+  <circle class="yil-dot" cx="64" cy="62" r="2.5"/>
+</svg>
