@@ -401,7 +401,8 @@ function detail(id) {
   <div class="log">${[...s.log].reverse().map(l => `<div><time>${fdt(l.t)}</time><span class="${l.type}"><b>${esc(l.who)}:</b> ${esc(l.msg)}</span></div>`).join('')}</div>
   <div class="row" style="margin-top:16px;justify-content:space-between">
     <button class="btn" onclick="delShipment(${J(s.id)},${J(s.plate)})">Kaydı sil</button>
-    <button class="btn primary" onclick="printLabels(${J(s.id)})">Barkod etiketlerini yazdır</button></div>`);
+    <div class="row"><button class="btn" onclick="deliveryReport(${J(s.id)})">${s.status === 'SEVK' ? 'Teslim raporu (PDF)' : 'Taslak rapor (PDF)'}</button>
+    <button class="btn primary" onclick="printLabels(${J(s.id)})">Barkod etiketlerini yazdır</button></div></div>`);
 }
 /* ---------- istisnalar ---------- */
 function issuePanel(s) {
@@ -484,6 +485,110 @@ function printLabels(id) {
   } catch (e) {} });
   else toast('Barkod çizimi için internet gerekli; etiketlerde yalnızca kod yazısı basılacak.');
   document.body.classList.add('print-labels'); setTimeout(() => { window.print(); document.body.classList.remove('print-labels'); }, 150);
+}
+
+/* ---------- teslim raporu (yazdır / PDF olarak kaydet) ---------- */
+function reportPhotos(s) {
+  const a = s.photos.map(p => ({ name: p.name, url: p.url, sha: p.sha256, t: p.t, who: p.who }));
+  if (s.weigh) a.push({ name: 'Kantar', url: s.weigh.url, sha: s.weigh.sha256, t: s.weigh.t, who: s.weigh.who });
+  if (s.sealCheck) a.push({ name: 'Mühür ' + s.sealCheck.no, url: s.sealCheck.url, sha: s.sealCheck.sha256, t: s.sealCheck.t, who: s.sealCheck.who });
+  s.units.forEach(u => [].concat(u.issue || [], u.issueClosed || []).forEach(i => { if (i.url) a.push({ name: `Sorun · ${u.code} · ${ISSUE[i.type]}`, url: i.url, sha: i.sha256, t: i.t, who: i.who }); }));
+  (s.photosVoid || []).forEach(p => a.push({ name: `GEÇERSİZ · ${p.name}`, url: p.url, sha: p.sha256, t: p.t, who: p.who, void: true }));
+  return a;
+}
+async function deliveryReport(id) {
+  const s = byId(id); if (!s) return;
+  // Yeni sekme engellenirse rapor gizli bir çerçevede doğrudan yazdırılır
+  let w = window.open('', '_blank'), frame = null;
+  if (w) w.document.write('<p style="font:16px system-ui;padding:24px">Rapor hazırlanıyor…</p>');
+  else { frame = document.createElement('iframe'); frame.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0'; document.body.appendChild(frame); w = frame.contentWindow; }
+  const O = location.origin, abs = u => u ? (/^https?:/.test(u) ? u : O + u) : '';
+  const p = s.plan || makePlan(s.units, st.products, s.vtype);
+  const pos = new Map((p.seq || []).map((q, i) => [q.code, q]));
+  const final = s.status === 'SEVK', L = live(s), rm = s.units.filter(u => u.removed);
+  const totKg = L.reduce((a, u) => a + prod(u.pid).kg, 0);
+  let digest = '—';
+  try { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(s))); digest = [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); } catch (e) {}
+  const dk = (a, b) => { const m = mins(a, b); return m == null ? '' : ` <small>(${m} dk)</small>`; };
+  const ph = reportPhotos(s);
+  const issues = s.units.flatMap(u => [].concat(u.issueClosed || [], u.issue ? [Object.assign({ open: true }, u.issue)] : []).map(i => Object.assign({ code: u.code }, i)));
+  const row = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
+  const html = `<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><title>Teslim Raporu ${esc(s.plate)} ${esc(s.id)}</title>
+<style>
+@page{size:A4;margin:14mm 12mm 16mm}
+*{box-sizing:border-box}body{font:11px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#14103f;margin:0;padding:20px;max-width:900px;margin:auto}
+header{display:flex;align-items:center;gap:14px;border-bottom:3px solid #85ced1;padding-bottom:10px;margin-bottom:14px}
+header img{width:54px;height:54px;border-radius:8px}header h1{font-size:20px;margin:0}header .meta{margin-left:auto;text-align:right;font-size:10.5px}
+h2{font-size:13px;margin:18px 0 6px;padding:4px 8px;background:#e3f4f5;border-left:4px solid #1b6f73;break-after:avoid}
+table{width:100%;border-collapse:collapse;margin-bottom:6px}th,td{border:1px solid #cfd6dd;padding:4px 6px;text-align:left;vertical-align:top}
+thead th{background:#f1f4f6;font-weight:700}tbody th{width:32%;background:#f8fafb;font-weight:600}tr{break-inside:avoid}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:9.5px;word-break:break-all}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:8px}.kpis div{border:1px solid #cfd6dd;border-radius:6px;padding:6px}.kpis small{display:block;color:#555}.kpis b{font-size:14px}
+.ok{color:#1b6f73;font-weight:700}.bad{color:#b42318;font-weight:700}.rm td{color:#888;text-decoration:line-through}
+.photos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.ph{border:1px solid #cfd6dd;border-radius:6px;padding:6px;break-inside:avoid;font-size:10px}.ph img{width:100%;height:150px;object-fit:contain;background:#f1f4f6;border-radius:4px}.ph.void{opacity:.6;border-style:dashed}
+svg.plan{width:100%;height:auto;max-height:300px;border:1px solid #cfd6dd;border-radius:6px;padding:4px;background:#fafbfc}
+.plan .cargo{fill:#fff;stroke:#14103f;stroke-width:3}.plan .cab{fill:#14103f}.plan .lbl{fill:#666;font:700 22px system-ui,sans-serif}
+.plan .st rect{stroke-width:3}.plan .todo rect{fill:#fff;stroke:#888;stroke-dasharray:8 6}.plan .part rect{fill:#fdecc8;stroke:#b7791f}
+.plan .done rect,.plan .cur rect{fill:#85ced1;stroke:#1b6f73}.plan .adr rect{stroke:#d97706}.plan .st text{font:700 20px system-ui,sans-serif;fill:#14103f;text-anchor:middle;dominant-baseline:middle}
+.sign{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:26px;break-inside:avoid}.sign div{border:1px solid #14103f;border-radius:6px;padding:10px;height:120px}.sign b{display:block;margin-bottom:6px}.sign small{display:block;color:#555}
+.wm{position:fixed;top:40%;left:0;right:0;text-align:center;font-size:110px;font-weight:800;color:rgba(180,35,24,.10);transform:rotate(-24deg);pointer-events:none;z-index:0}
+.bar{position:sticky;top:0;background:#14103f;color:#fff;padding:10px 14px;border-radius:8px;display:flex;gap:10px;align-items:center;margin-bottom:14px;z-index:2}
+.bar button{font:600 13px system-ui;padding:8px 14px;border-radius:6px;border:0;background:#85ced1;color:#14103f;cursor:pointer}.bar span{font-size:12px;opacity:.85}
+.log td:first-child{white-space:nowrap}footer{margin-top:18px;border-top:1px solid #cfd6dd;padding-top:8px;font-size:9.5px;color:#555}
+@media print{.bar{display:none}body{padding:0;max-width:none}a{color:inherit;text-decoration:none}}
+</style></head><body>
+<div class="bar"><button onclick="print()">PDF olarak kaydet / Yazdır</button><span>Yazdırma penceresinde hedef olarak “PDF olarak kaydet”i seçin.</span></div>
+${final ? '' : '<div class="wm">TASLAK</div>'}
+<header><img src="${O}/logo-192.png" alt="yo² logosu"><div><h1>Yükleme Teslim Raporu</h1><div>${final ? 'Sevk edildi' : 'Taslak · durum: ' + esc(STATUS[s.status])}</div></div>
+<div class="meta">Rapor no: <b>${esc(s.id)}</b><br>Oluşturma: ${fdt(Date.now())}<br>Hazırlayan: ${esc(st.me.name)}</div></header>
+
+<div class="g2"><div><h2>Araç</h2><table><tbody>
+${row('Plaka', `<b>${esc(s.plate)}</b>`)}${row('Araç tipi', esc(VT[s.vtype].name))}${row('Yüklemeci', esc(s.loader))}
+${row('Mühür no (planlanan)', esc(s.seal))}${row('Dara', fmt(s.tare) + ' kg')}${row('Birim / yük', `${L.length} birim · ${fmt(totKg)} kg`)}</tbody></table></div>
+<div><h2>Zaman çizelgesi</h2><table><tbody>
+${row('Atama', fdt(s.times.created))}${row('Doğrulama tamam', fdt(s.times.prepDone) + dk(s.times.created, s.times.prepDone))}
+${row('Yükleme başladı', fdt(s.times.loadStart))}${row('Yükleme bitti', fdt(s.times.loadDone) + dk(s.times.loadStart, s.times.loadDone))}
+${row('Tartım', fdt(s.times.weighed))}${row('Mühürlendi / sevk', fdt(s.times.sealed) + dk(s.times.created, s.times.sealed))}</tbody></table></div></div>
+
+<h2>Siparişler</h2><table><thead><tr><th>Sipariş</th><th>Müşteri</th><th>İçerik</th><th>Birim</th></tr></thead><tbody>
+${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no), r = us.filter(u => u.removed).length;
+  return `<tr><td><b>${esc(o.no)}</b></td><td>${esc(o.customer)}</td><td>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join('<br>')}</td><td>${us.length - r}${r ? ` <span class="bad">(${r} çıkarıldı)</span>` : ''}</td></tr>`; }).join('')}</tbody></table>
+
+<h2>Kantar ve mühür kontrolü</h2><table><tbody>
+${row('Ölçülen ağırlık', s.weigh ? `<b>${fmt(s.weigh.kg)} kg</b> · ${fdt(s.weigh.t)} · ${esc(s.weigh.who)}` : '—')}
+${row('Beklenen ağırlık', s.weigh ? fmt(s.weigh.expected) + ' kg' : '—')}
+${row('Sapma', s.weigh ? `<span class="${Math.abs(s.weigh.diff) <= TOL ? 'ok' : 'bad'}">${s.weigh.diff >= 0 ? '+' : ''}${fmt(s.weigh.diff * 100)}%</span> (tolerans ±${fmt(TOL * 100)}%)${s.weigh.note ? '<br>Açıklama: ' + esc(s.weigh.note) : ''}` : '—')}
+${row('Takılan mühür', s.sealCheck ? `<b>${esc(s.sealCheck.no)}</b> · ${fdt(s.sealCheck.t)} · ${esc(s.sealCheck.who)} · ${s.sealCheck.no === s.seal ? '<span class="ok">planlananla aynı</span>' : '<span class="bad">planlanandan farklı</span>'}` : '—')}</tbody></table>
+
+<h2>Yükleme planı</h2>
+<div class="kpis"><div><small>Taban doluluğu</small><b>${pct(p.stats.floor)}</b></div><div><small>Hacim doluluğu</small><b>${pct(p.stats.volume)}</b></div><div><small>Toplam ağırlık</small><b>${fmt(p.stats.totalKg)} kg</b></div><div><small>Kullanılan boy</small><b>${fmt(p.stats.loadLen / 100)} m</b></div></div>
+${planSVG(s, p, null)}
+
+<h2>Birim listesi</h2><table><thead><tr><th>#</th><th>Kod / SSCC</th><th>Ürün</th><th>Sipariş</th><th>Konum</th><th>Okutma</th><th>Yükleme</th></tr></thead><tbody>
+${s.units.map((u, i) => { const q = pos.get(u.code);
+  return `<tr class="${u.removed ? 'rm' : ''}"><td>${i + 1}</td><td>${esc(u.code)}${u.sscc ? `<br><span class="mono">${esc(ssccText(u.sscc))}</span>` : ''}</td><td>${esc(prod(u.pid).name)}</td><td>${esc(u.order)}</td>
+  <td>${u.removed ? 'Çıkarıldı: ' + esc(u.removed.reason) : q ? `Sıra ${q.row} · ${q.side} · kat ${q.layer}` : '—'}</td><td>${fdt(u.scanned)}</td><td>${fdt(u.loaded)}</td></tr>`; }).join('')}</tbody></table>
+
+${issues.length || rm.length ? `<h2>İstisnalar ve kararlar</h2><table><thead><tr><th>Birim</th><th>Sorun</th><th>Bildiren</th><th>Karar</th></tr></thead><tbody>
+${issues.map(i => `<tr><td>${esc(i.code)}</td><td>${esc(ISSUE[i.type])}${i.note ? '<br><small>' + esc(i.note) + '</small>' : ''}</td><td>${esc(i.who)}<br><small>${fdt(i.t)}</small></td>
+<td>${i.open ? '<span class="bad">Açık — karar bekliyor</span>' : esc(i.decision === 'remove' ? 'Araçtan çıkarıldı' : i.decision === 'ok' ? 'Giderildi, devam' : (i.decision || 'Kapatıldı'))}${i.by ? '<br><small>' + esc(i.by) + (i.at ? ' · ' + fdt(i.at) : '') + (i.dnote ? ' · ' + esc(i.dnote) : '') + '</small>' : ''}</td></tr>`).join('')}
+${rm.filter(u => !issues.some(i => i.code === u.code)).map(u => `<tr><td>${esc(u.code)}</td><td>—</td><td>${esc(u.removed.who)}<br><small>${fdt(u.removed.t)}</small></td><td>Araçtan çıkarıldı: ${esc(u.removed.reason)}</td></tr>`).join('')}</tbody></table>` : ''}
+
+<h2>Fotoğraf kanıtları (${ph.length})</h2>
+<p style="margin:0 0 6px;font-size:10px">Her fotoğrafın SHA-256 parmak izi, yüklendiği anda sunucuda hesaplanmıştır. Aynı dosyanın parmak izi yeniden hesaplanıp bu değerle karşılaştırılarak fotoğrafın sonradan değiştirilmediği doğrulanabilir.</p>
+<div class="photos">${ph.map(x => `<div class="ph${x.void ? ' void' : ''}"><img src="${esc(abs(x.url))}" alt="${esc(x.name)}"><div><b>${esc(x.name)}</b> · ${fdt(x.t)} · ${esc(x.who)}</div><div class="mono">SHA-256: ${esc(x.sha || '— (eski kayıt, hesaplanmamış)')}</div></div>`).join('') || '<p>Fotoğraf yok.</p>'}</div>
+
+<h2>Olay kaydı</h2><table class="log"><tbody>${s.log.map(l => `<tr><td>${fdt(l.t)}</td><td><b>${esc(l.who)}</b></td><td>${esc(l.msg)}</td></tr>`).join('')}</tbody></table>
+
+<div class="sign"><div><b>Teslim eden (depo)</b><small>Ad soyad / imza / tarih</small></div><div><b>Teslim alan (sürücü)</b><small>Ad soyad / imza / tarih</small></div></div>
+<footer>Kayıt özeti (SHA-256, sevkiyat verisinin tamamı): <span class="mono">${digest}</span><br>Bu rapor YOYO tarafından ${esc(O)} üzerinde oluşturulmuştur. Rapor no ve kayıt özeti, sistemdeki kayıtla karşılaştırma için kullanılabilir.</footer>
+</body></html>`;
+  w.document.open(); w.document.write(html); w.document.close();
+  if (frame) {
+    const imgs = [...w.document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }));
+    await Promise.race([Promise.all(imgs), new Promise(r => setTimeout(r, 8000))]);
+    w.focus(); w.print(); setTimeout(() => frame.remove(), 60000);
+  }
 }
 
 /* =================== YÜKLEMECİ =================== */
