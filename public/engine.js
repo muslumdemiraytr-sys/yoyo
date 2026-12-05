@@ -48,12 +48,17 @@
      - İstiflenebilir ürünün üzerine daha hafif ürün (yükseklik sınırı içinde)
      - Kırılgan ürünler en üstte, üzerine yük konmaz
      - ADR'li ürünler istiflenmez, kapı tarafına alınır
-     - Taban satır satır, en verimli yön seçilerek doldurulur */
-  function makePlan(units, products, vtype) {
+     - Taban satır satır, en verimli yön seçilerek doldurulur
+     - Çok duraklı teslimatta (siparişlerde teslim sırası varsa) son durağın yükü kabine, ilk durağınki
+       kapıya yüklenir (LIFO); farklı durakların yükleri üst üste konmaz */
+  function makePlan(units, products, vtype, orders) {
     units = units.filter(u => !u.removed); // ofisin çıkardığı birimler plana girmez
     const vt = VT[vtype];
     const P = id => products.find(p => p.id === id) || { name: '?', l: 0, w: 0, h: 0, kg: 0 };
-    const items = units.map(u => Object.assign({}, P(u.pid), { code: u.code, pid: u.pid, order: u.order }));
+    const stopOf = new Map((orders || []).filter(o => o.stopSeq).map(o => [o.no, +o.stopSeq]));
+    const multi = new Set(stopOf.values()).size > 1;
+    // sırası girilmemiş sipariş en son durak sayılır (en içe)
+    const items = units.map(u => Object.assign({}, P(u.pid), { code: u.code, pid: u.pid, order: u.order, stop: multi ? (stopOf.get(u.order) || 999) : 0 }));
     const warnings = [], notes = [];
     const totalKg = items.reduce((a, b) => a + b.kg, 0);
     const adr = items.filter(i => i.adr), fr = items.filter(i => !i.adr && i.fragile), nm = items.filter(i => !i.adr && !i.fragile);
@@ -63,18 +68,18 @@
     const tryStack = it => {
       for (const st of stacks) {
         const top = st.units[st.units.length - 1];
-        if (st.adr || !top.stack || top.fragile) continue;
+        if (st.adr || !top.stack || top.fragile || st.stop !== it.stop) continue;
         const fits = (it.l <= st.l && it.w <= st.w) || (it.w <= st.l && it.l <= st.w);
         if (!fits || st.h + it.h > vt.H || it.kg > top.kg) continue;
         st.units.push(it); st.h += it.h; st.kg += it.kg; return true;
       }
       return false;
     };
-    const newStack = (it, isAdr) => stacks.push({ units: [it], l: it.l, w: it.w, h: it.h, kg: it.kg, adr: isAdr });
+    const newStack = (it, isAdr) => stacks.push({ units: [it], l: it.l, w: it.w, h: it.h, kg: it.kg, adr: isAdr, stop: it.stop });
     nm.forEach(it => { if (!tryStack(it)) newStack(it, false); });
     fr.forEach(it => { if (!tryStack(it)) newStack(it, false); });
     adr.forEach(it => newStack(it, true));
-    const order = stacks.filter(x => !x.adr).sort((a, b) => b.kg - a.kg).concat(stacks.filter(x => x.adr));
+    const order = stacks.slice().sort((a, b) => b.stop - a.stop || a.adr - b.adr || b.kg - a.kg);
     let rowX = 0, rowDepth = 0, rowY = 0, row = 0;
     const placed = [], unplaced = [];
     for (const st of order) {
@@ -95,7 +100,7 @@
       const cy = st.y + st.dw / 2;
       const side = cy < vt.W / 3 ? 'Sol' : cy > vt.W * 2 / 3 ? 'Sağ' : 'Orta';
       const orient = st.dl === st.dw ? 'Kare taban' : (st.dl > st.dw ? 'Uzun kenar araç boyunca' : 'Uzun kenar araç enine');
-      st.units.forEach((u, k) => seq.push({ code: u.code, pid: u.pid, name: u.name, order: u.order, kg: u.kg, adr: u.adr, fragile: u.fragile, stack: i, layer: k + 1, row: st.row, side, orient }));
+      st.units.forEach((u, k) => seq.push(Object.assign({ code: u.code, pid: u.pid, name: u.name, order: u.order, kg: u.kg, adr: u.adr, fragile: u.fragile, stack: i, layer: k + 1, row: st.row, side, orient }, multi ? { stop: st.stop === 999 ? null : st.stop } : {})));
     });
     const area = vt.L * vt.W, vol = area * vt.H;
     const stats = {
@@ -108,6 +113,7 @@
     if (unplaced.length) warnings.push(`${unplaced.reduce((a, s) => a + s.units.length, 0)} birim araca sığmıyor. Daha büyük araç atayın veya siparişi bölün.`);
     if (adr.length) notes.push(`ADR: ${adr.length} tehlikeli madde birimi kapı tarafına yerleştirildi, üzerlerine yük konmadı. ADR evrakı ve turuncu plakaları kontrol edin.`);
     if (fr.length) notes.push(`Kırılgan: ${fr.length} birim en üst katta veya tek başına; üzerine yük konmaz.`);
+    if (multi) notes.push(`Çok duraklı teslimat: ${new Set(stopOf.values()).size} durak. Son durağın yükü kabin tarafına, ilk durağınki kapı tarafına yüklendi (LIFO); farklı durakların yükleri üst üste konmadı.`);
     if (stats.weight > 0.5) notes.push('Ağır yükler kabin tarafına alınarak aks yükü dengelendi.');
     return {
       seq, stats, warnings, notes, unplaced: unplaced.length, overweight: totalKg > vt.max, createdAt: Date.now(),
@@ -182,11 +188,64 @@
     { k: 'instructions', g: 'not', l: 'Yükleme talimatı (sahada görünür)', t: 'area', max: 500, field: true },
     { k: 'officeNote', g: 'not', l: 'Ofis notu (yalnızca ofis)', t: 'area', max: 500, priv: true }
   ];
+  /* Sipariş (teslimat) bilgileri: SAP EWM teslimat başlığı, Oracle / Infor WMS sevk siparişi (Requested Ship
+     Date, Delivery Date, lot rotasyonu), Manhattan dağıtım siparişi ve e-İrsaliye teslim adresi alanları. */
+  const ORDER_GROUPS = {
+    ref: 'Referanslar', teslim: 'Teslimat noktası', zaman: 'Tarih ve teslim penceresi',
+    ozel: 'Elleçleme ve sevk koşulları', ticari: 'Ticari bilgiler', not: 'Notlar'
+  };
+  Object.assign(SEL, {
+    orderType: { SATIS: 'Satış', TRANSFER: 'Depolar arası transfer', IADE: 'Tedarikçiye iade', IHRACAT: 'İhracat', NUMUNE: 'Numune / promosyon' },
+    palletType: { EUR: 'EUR / EPAL 120×80', IND: 'Endüstriyel 120×100', TEK: 'Tek yön (one-way)', MUS: 'Müşteri paleti' },
+    currency: { TRY: 'TRY', EUR: 'EUR', USD: 'USD', GBP: 'GBP' }
+  });
   const ORDER_FIELDS = [
-    { k: 'po', l: 'Müşteri sipariş / PO no', max: 30 },
-    { k: 'waybill', l: 'İrsaliye no', max: 30 },
-    { k: 'address', l: 'Teslimat adresi', max: 160 },
-    { k: 'deliveryDate', l: 'İstenen teslim tarihi', t: 'date' }
+    { k: 'orderType', g: 'ref', l: 'Sipariş türü', t: 'sel', field: true },
+    { k: 'po', g: 'ref', l: 'Müşteri sipariş / PO no', max: 30 },
+    { k: 'salesOrder', g: 'ref', l: 'ERP satış sipariş no', max: 30 },
+    { k: 'customerCode', g: 'ref', l: 'Cari / müşteri kodu', max: 20 },
+    { k: 'waybill', g: 'ref', l: 'İrsaliye no', max: 30 },
+    { k: 'invoiceNo', g: 'ref', l: 'Fatura no', max: 30 },
+    { k: 'priority', g: 'ref', l: 'Öncelik', t: 'sel', field: true },
+
+    { k: 'shipToName', g: 'teslim', l: 'Teslim noktası / alıcı unvanı', max: 80, field: true },
+    { k: 'shipToCode', g: 'teslim', l: 'Teslim noktası kodu (şube / GLN)', max: 20 },
+    { k: 'address', g: 'teslim', l: 'Teslimat adresi', max: 160 },
+    { k: 'district', g: 'teslim', l: 'İlçe', max: 40 },
+    { k: 'city', g: 'teslim', l: 'İl', max: 40, field: true },
+    { k: 'postcode', g: 'teslim', l: 'Posta kodu', max: 10 },
+    { k: 'country', g: 'teslim', l: 'Ülke kodu', ph: 'TR', max: 2 },
+    { k: 'contactName', g: 'teslim', l: 'Teslim alacak kişi', max: 60, priv: true },
+    { k: 'contactPhone', g: 'teslim', l: 'Teslim alacak kişinin telefonu', t: 'tel', max: 20, priv: true },
+    { k: 'stopSeq', g: 'teslim', l: 'Teslim sırası (durak no)', t: 'num', field: true },
+
+    { k: 'requestedShipDate', g: 'zaman', l: 'İstenen sevk tarihi', t: 'date' },
+    { k: 'deliveryDate', g: 'zaman', l: 'İstenen teslim tarihi', t: 'date', field: true },
+    { k: 'windowStart', g: 'zaman', l: 'Teslim penceresi başlangıcı', t: 'time' },
+    { k: 'windowEnd', g: 'zaman', l: 'Teslim penceresi bitişi', t: 'time' },
+    { k: 'deliveryAppt', g: 'zaman', l: 'Alıcıda boşaltma randevusu gerekli', t: 'bool' },
+
+    { k: 'palletType', g: 'ozel', l: 'Palet tipi', t: 'sel', field: true },
+    { k: 'maxPalletHeight', g: 'ozel', l: 'Azami palet yüksekliği (cm)', t: 'num', field: true },
+    { k: 'shelfLifeMin', g: 'ozel', l: 'Asgari kalan raf ömrü (gün)', t: 'num' },
+    { k: 'customerLabel', g: 'ozel', l: 'Müşteri etiketi yapıştırılacak', t: 'bool', field: true },
+    { k: 'mixedPallet', g: 'ozel', l: 'Karışık (çok ürünlü) palet kabul edilir', t: 'bool', field: true },
+    { k: 'partialAllowed', g: 'ozel', l: 'Eksik / kısmi sevk kabul edilir', t: 'bool' },
+
+    { k: 'goodsValue', g: 'ticari', l: 'Mal bedeli (sigorta / gümrük)', t: 'num' },
+    { k: 'codAmount', g: 'ticari', l: 'Kapıda tahsilat tutarı', t: 'num' },
+    { k: 'currency', g: 'ticari', l: 'Para birimi', t: 'sel' },
+    { k: 'incoterm', g: 'ticari', l: 'Teslim şekli (Incoterms)', t: 'sel' },
+
+    { k: 'orderNote', g: 'not', l: 'Sipariş notu (sahada görünür)', t: 'area', max: 300, field: true },
+    { k: 'deliveryNote', g: 'not', l: 'Teslimat notu (alıcı / sürücü için)', t: 'area', max: 300 }
+  ];
+  // Satır (ürün) bilgileri: lot/parti ve son kullanma tarihi (FEFO / lot rotasyonu)
+  const LINE_FIELDS = [
+    { k: 'lot', l: 'Parti / lot no', max: 30, field: true },
+    { k: 'expiry', l: 'Son kullanma tarihi', t: 'date', field: true },
+    { k: 'customerSku', l: 'Müşteri ürün kodu', max: 30 },
+    { k: 'lineNote', l: 'Satır notu', max: 80, field: true }
   ];
   // ISO 6346: 4 harf (3 sahip kodu + U/J/Z) + 6 rakam + kontrol hanesi
   const isoContainer = c => {
@@ -211,6 +270,15 @@
   // Türk plakası: il kodu (01–81) + 1–3 harf + 2–4 rakam
   const isTRPlate = p => /^(0[1-9]|[1-7]\d|8[01]) ?[A-Z]{1,3} ?\d{2,5}$/.test(String(p).replace(/\s+/g, ' ').trim());
   const digits = s => String(s || '').replace(/\D/g, '');
+  // Türkçe sayı: 1.500 / 1.500,75 / 1500,5 / 1,500.75
+  const trNum = v => {
+    if (typeof v === 'number') return v;
+    let t = String(v).replace(/\s/g, '');
+    if (t.includes(',') && t.includes('.')) t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+    else if (t.includes(',')) t = t.replace(',', '.');
+    else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+    return t === '' ? NaN : Number(t);
+  };
 
   // İstemciden gelen bilgiyi temizler: yalnızca tanımlı alanlar, doğru türde ve sınırlı uzunlukta
   function cleanInfo(src) {
@@ -219,7 +287,7 @@
       let v = src[f.k];
       if (f.t === 'bool') { if (v === true || v === 'true' || v === 'on') o[f.k] = true; continue; }
       if (v == null || v === '') continue;
-      if (f.t === 'num') { v = Number(String(v).replace(',', '.')); if (Number.isFinite(v)) o[f.k] = Math.round(v * 10) / 10; continue; }
+      if (f.t === 'num') { v = trNum(v); if (Number.isFinite(v)) o[f.k] = Math.round(v * 10) / 10; continue; }
       v = String(v).trim().slice(0, f.max || 40);
       if (f.t === 'sel' && !SEL[f.k][v]) continue;
       if (f.t === 'dt' && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)) continue;
@@ -234,15 +302,65 @@
     for (const f of INFO_FIELDS) if (f.when && !f.when(o)) delete o[f.k];
     return o;
   }
-  function cleanOrderInfo(src) {
+  const UPPER = ['po', 'salesOrder', 'customerCode', 'waybill', 'invoiceNo', 'shipToCode', 'lot', 'customerSku'];
+  function cleanFields(fields, src) {
     const o = {}; src = src || {};
-    for (const f of ORDER_FIELDS) {
-      let v = src[f.k]; if (v == null || v === '') continue;
+    for (const f of fields) {
+      let v = src[f.k];
+      if (f.t === 'bool') { if (v === true || v === 'true' || v === 'on') o[f.k] = true; continue; }
+      if (v == null || v === '') continue;
+      if (f.t === 'num') { v = trNum(v); if (Number.isFinite(v)) o[f.k] = Math.round(v * 100) / 100; continue; }
       v = String(v).trim().slice(0, f.max || 40);
+      if (f.t === 'sel' && !SEL[f.k][v]) continue;
       if (f.t === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) continue;
-      if (v) o[f.k] = f.k === 'address' ? v : norm(v);
+      if (f.t === 'time' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) continue;
+      if (UPPER.includes(f.k)) v = norm(v);
+      if (f.k === 'country') v = v.toUpperCase().replace(/[^A-Z]/g, '');
+      if (f.k === 'postcode') v = v.replace(/\s/g, '');
+      if (v) o[f.k] = v;
     }
     return o;
+  }
+  const cleanOrderInfo = src => cleanFields(ORDER_FIELDS, src);
+  const cleanLineInfo = src => cleanFields(LINE_FIELDS, src);
+  const dayDiff = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
+  /* Sipariş kuralları. orders: temizlenmiş siparişler ({no, ...bilgi, lines:[{pid, ...satır}]});
+     ctx: { today, products } */
+  function validateOrders(orders, ctx) {
+    const e = [], w = []; ctx = ctx || {};
+    const P = id => (ctx.products || []).find(p => p.id === id) || {};
+    const stops = orders.map(o => o.stopSeq).filter(v => v != null);
+    for (const o of orders) {
+      const n = (o.no || 'Sipariş') + ': ';
+      if (o.stopSeq != null && !(Number.isInteger(o.stopSeq) && o.stopSeq >= 1 && o.stopSeq <= 99)) e.push(n + 'teslim sırası 1–99 arası tam sayı olmalı.');
+      if (o.country && o.country.length !== 2) e.push(n + 'ülke kodu 2 harf olmalı (ör. TR, DE).');
+      if (o.postcode && (o.country || 'TR') === 'TR' && !/^(0[1-9]|[1-7]\d|8[01])\d{3}$/.test(o.postcode)) e.push(n + 'posta kodu 5 hane olmalı ve il koduyla (01–81) başlamalı.');
+      if (o.contactPhone && !/^(\+?90|0)?5\d{9}$|^(\+?90|0)?[2-4]\d{9}$/.test(digits(o.contactPhone)) && !/^\+\d{10,15}$/.test(o.contactPhone.replace(/[\s()-]/g, ''))) e.push(n + 'teslim alacak kişinin telefonu geçersiz.');
+      if (o.windowStart && o.windowEnd && o.windowEnd <= o.windowStart) e.push(n + 'teslim penceresinin bitişi başlangıcından sonra olmalı.');
+      if (o.requestedShipDate && o.deliveryDate && o.requestedShipDate > o.deliveryDate) e.push(n + 'istenen sevk tarihi teslim tarihinden sonra olamaz.');
+      if (o.goodsValue != null && o.goodsValue < 0 || o.codAmount != null && o.codAmount < 0) e.push(n + 'tutarlar eksi olamaz.');
+      if ((o.goodsValue || o.codAmount) && !o.currency) e.push(n + 'tutar girildi; para birimini seçin.');
+      if (o.maxPalletHeight != null && !(o.maxPalletHeight >= 50 && o.maxPalletHeight <= 300)) e.push(n + 'azami palet yüksekliği 50–300 cm arası olmalı.');
+      if (o.shelfLifeMin != null && !(Number.isInteger(o.shelfLifeMin) && o.shelfLifeMin >= 1 && o.shelfLifeMin <= 3650)) e.push(n + 'asgari kalan raf ömrü 1–3650 gün arası tam sayı olmalı.');
+      if (ctx.today && o.deliveryDate && o.deliveryDate < ctx.today) w.push(n + 'istenen teslim tarihi geçmiş.');
+      if (ctx.today && o.requestedShipDate && o.requestedShipDate < ctx.today) w.push(n + 'istenen sevk tarihi geçmiş.');
+      if (o.orderType === 'IHRACAT' && !o.incoterm) w.push(n + 'ihracat siparişinde teslim şeklini (Incoterms) seçin.');
+      if (o.orderType === 'IHRACAT' && (o.country || 'TR') === 'TR') w.push(n + 'ihracat siparişi ama ülke kodu TR.');
+      if (o.stopSeq != null && stops.filter(v => v === o.stopSeq).length > 1) w.push(n + `teslim sırası ${o.stopSeq} başka bir siparişte de var; aynı durağa gidiyorlarsa sorun yok.`);
+      (o.lines || []).forEach(l => {
+        const p = P(l.pid), ln = n + (p.name || 'ürün') + (l.lot ? ` (lot ${l.lot})` : '') + ': ';
+        if (l.expiry && ctx.today && l.expiry < ctx.today) e.push(ln + 'son kullanma tarihi geçmiş; sevk edilemez.');
+        else if (l.expiry && o.shelfLifeMin) {
+          const left = dayDiff(l.expiry, o.deliveryDate || ctx.today);
+          if (left < o.shelfLifeMin) w.push(ln + `teslimde kalan raf ömrü ${left} gün; alıcı en az ${o.shelfLifeMin} gün istiyor.`);
+        }
+        if (o.maxPalletHeight && p.h > o.maxPalletHeight) w.push(ln + `palet yüksekliği ${p.h} cm; alıcının sınırı ${o.maxPalletHeight} cm.`);
+        if (o.palletType === 'IND' && p.w === 80 && p.l === 120) w.push(ln + 'ürün 120×80 palette; alıcı endüstriyel (120×100) palet istiyor.');
+        if (o.palletType === 'EUR' && p.w === 100 && p.l === 120) w.push(ln + 'ürün 120×100 palette; alıcı EUR (120×80) palet istiyor.');
+      });
+    }
+    if (stops.length && stops.length < orders.length) w.push('Bazı siparişlerde teslim sırası yok; bunlar en son durak sayılıp aracın en içine yüklenir.');
+    return { errors: e, warnings: w };
   }
   /* Kurallar. ctx: { plate, seal, adr (ADR'li ürün var mı), today ('YYYY-MM-DD') }
      Hatalar atamayı durdurur; uyarılar yalnızca gösterilir. */
@@ -282,6 +400,6 @@
   }
 
   const E = { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE,
-    INFO_GROUPS, INFO_FIELDS, ORDER_FIELDS, SEL, cleanInfo, cleanOrderInfo, validateInfo, isoContainer, isTCKN, isVKN, isTRPlate };
+    INFO_GROUPS, INFO_FIELDS, ORDER_GROUPS, ORDER_FIELDS, LINE_FIELDS, SEL, cleanInfo, cleanOrderInfo, cleanLineInfo, validateInfo, validateOrders, isoContainer, isTCKN, isVKN, isTRPlate };
   if (typeof module !== 'undefined' && module.exports) module.exports = E; else root.YE = E;
 })(this);

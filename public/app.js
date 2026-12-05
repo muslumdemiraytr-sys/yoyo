@@ -1,6 +1,6 @@
 /* YOYO – istemci uygulaması (ofis / yüklemeci / forklift) */
 'use strict';
-const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE, INFO_GROUPS, INFO_FIELDS, ORDER_FIELDS, SEL, cleanInfo, validateInfo } = YE;
+const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE, INFO_GROUPS, INFO_FIELDS, ORDER_GROUPS, ORDER_FIELDS, LINE_FIELDS, SEL, cleanInfo, validateInfo, cleanOrderInfo, cleanLineInfo, validateOrders } = YE;
 const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır'];
 const STEPIC = ['kamyon', 'barkod-okut', 'forklift', 'kantar', 'muhur', 'sevk-tamam'];
 const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6 };
@@ -362,8 +362,8 @@ function infoInput(f, v, path, rr) {
   const lab = `<label>${esc(f.l)}${f.priv ? ' <span class="tag t-st" title="Yalnızca ofis görür (KVKK)">gizli</span>' : ''}</label>`;
   if (f.t === 'sel') return lab + `<select onchange="${set}=this.value;${rr}"><option value="">—</option>${Object.entries(SEL[f.k]).map(([k, n]) => `<option value="${esc(k)}" ${v === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
   if (f.t === 'area') return lab + `<textarea rows="2" maxlength="${f.max}" oninput="${set}=this.value">${esc(v)}</textarea>`;
-  const type = { num: 'number', dt: 'datetime-local', date: 'date', tel: 'tel' }[f.t] || 'text';
-  return lab + `<input type="${type}" ${f.t === 'num' ? 'step="0.1"' : `maxlength="${f.max || 40}"`} value="${esc(v)}" placeholder="${esc(f.ph || '')}" oninput="${set}=this.value">`;
+  const type = { num: 'text', dt: 'datetime-local', date: 'date', time: 'time', tel: 'tel' }[f.t] || 'text';
+  return lab + `<input type="${type}" ${f.t === 'num' ? 'inputmode="decimal"' : `maxlength="${f.max || 40}"`} value="${esc(v)}" placeholder="${esc(f.ph || '')}" oninput="${set}=this.value">`;
 }
 function infoSections(info, path, rr, ctx) {
   const ci = cleanInfo(info), chk = validateInfo(ci, Object.assign({ today: todayTR() }, ctx));
@@ -377,23 +377,51 @@ function infoSections(info, path, rr, ctx) {
       <div class="grid g4">${fs.map(f => `<div${wide(f) ? ' class="span2"' : ''}>${infoInput(f, info[f.k], path, rr)}</div>`).join('')}</div></details>`;
   }).join('') + (chk.errors.length || chk.warnings.length ? `<div class="flash ${chk.errors.length ? 'err' : 'warn'}" style="margin-top:10px">${[...chk.errors, ...chk.warnings.map(w => '⚠ ' + w)].map(esc).join('<br>')}</div>` : '');
 }
-function orderInfoGrid(o, path) {
-  return `<div class="grid g4" style="margin-top:10px">${ORDER_FIELDS.map(f => `<div${f.k === 'address' ? ' class="span2"' : ''}><label>${esc(f.l)}</label><input type="${f.t === 'date' ? 'date' : 'text'}" maxlength="${f.max || 40}" value="${esc(o[f.k])}" oninput="${path}[${J(f.k)}]=this.value"></div>`).join('')}</div>`;
+/* ---- sipariş ve satır ayrıntıları ----
+   o: sipariş (veya düzenlemedeki kopyası); path: JS yolu; lines: [{pid, qty}] (adlar için); key: açık/kapalı durumu */
+const wideF = f => f.t === 'area' || f.t === 'bool' || f.k === 'address' || f.k === 'shipToName';
+function orderDetails(o, path, rr, key, lines) {
+  ui.open = ui.open || { rampa: true };
+  const ci = cleanOrderInfo(o), n = ORDER_FIELDS.filter(f => ci[f.k] != null && ci[f.k] !== false).length
+    + (o.lines || []).reduce((a, l) => a + LINE_FIELDS.filter(f => l[f.k]).length, 0);
+  const groups = Object.entries(ORDER_GROUPS).map(([g, name]) => `<h4 class="gh">${esc(name)}</h4>
+    <div class="grid g4">${ORDER_FIELDS.filter(f => f.g === g).map(f => `<div${wideF(f) ? ' class="span2"' : ''}>${infoInput(f, o[f.k], path, rr)}</div>`).join('')}</div>`).join('');
+  const ls = `<h4 class="gh">Ürün satırları: lot ve son kullanma tarihi</h4>` + lines.map((l, j) => `<div class="lrow"><small><b>${l.qty} × ${esc(prod(l.pid).name)}</b></small>
+    <div class="grid g4">${LINE_FIELDS.map(f => `<div>${infoInput(f, (o.lines[j] || {})[f.k], `${path}.lines[${j}]`, rr)}</div>`).join('')}</div></div>`).join('');
+  return `<details class="isec osec" ${ui.open[key] ? 'open' : ''} ontoggle="ui.open[${J(key)}]=this.open">
+    <summary><b>Sipariş ayrıntıları</b><span class="muted">${n ? `${n} alan dolu` : 'teslimat noktası, tarih, referans, lot / SKT · isteğe bağlı'}</span></summary>
+    <div class="osec-b">${groups}${ls}</div></details>`;
 }
+const cleanOrdersC = orders => (orders || []).map(o => Object.assign(cleanOrderInfo(o), { no: norm(o.no || ''), lines: (o.lines || []).map(l => Object.assign({ pid: l.pid }, cleanLineInfo(l))) }));
+function orderChecks(orders) {
+  const c = validateOrders(cleanOrdersC(orders), { today: todayTR(), products: st.products });
+  return c.errors.length || c.warnings.length ? `<div class="flash ${c.errors.length ? 'err' : 'warn'}" style="margin:6px 0 12px">${[...c.errors, ...c.warnings.map(w => '⚠ ' + w)].map(esc).join('<br>')}</div>` : '';
+}
+// Okunur değer
+function fval(f, v) {
+  if (f.t === 'bool') return v ? 'Evet' : 'Hayır';
+  if (f.t === 'sel') return SEL[f.k][v] || v;
+  if (f.t === 'dt') return new Date(v).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+  if (f.t === 'date') return v.split('-').reverse().join('.');
+  if (f.t === 'num' && /^temp/.test(f.k)) return v + ' °C';
+  if (f.t === 'num' && /Amount|Value/.test(f.k)) return Number(v).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (f.k === 'maxPalletHeight') return v + ' cm';
+  if (f.k === 'shelfLifeMin') return v + ' gün';
+  return String(v);
+}
+const shortL = f => f.l.replace(/ \(.*\)$/, '');
+const fieldRows = (fields, obj, only) => fields.filter(f => obj[f.k] != null && obj[f.k] !== '' && (!only || only(f))).map(f => [shortL(f), fval(f, obj[f.k]), f]);
 // Detay, rapor ve saha için okunur liste
-function infoRows(s, only) {
-  const i = s.info || {};
-  return INFO_FIELDS.filter(f => i[f.k] != null && i[f.k] !== '' && (!only || only(f))).map(f => {
-    let v = i[f.k];
-    if (f.t === 'bool') v = v ? 'Evet' : 'Hayır'; else if (f.t === 'sel') v = SEL[f.k][v] || v;
-    else if (f.t === 'dt') v = new Date(v).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
-    else if (f.t === 'date') v = v.split('-').reverse().join('.');
-    else if (f.t === 'num' && /^temp/.test(f.k)) v = v + ' °C';
-    return [f.l.replace(/ \(.*\)$/, ''), String(v), f];
-  });
-}
+const infoRows = (s, only) => fieldRows(INFO_FIELDS, s.info || {}, only);
 const kvList = rows => `<dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
-const orderExtra = o => ORDER_FIELDS.filter(f => o[f.k]).map(f => `${f.l}: ${f.t === 'date' ? o[f.k].split('-').reverse().join('.') : o[f.k]}`);
+const orderExtra = (o, only) => fieldRows(ORDER_FIELDS, o, only).map(([k, v]) => `${k}: ${v}`);
+// Sahada sipariş kartında: teslim noktası, durak, palet/etiket koşulları, lot/SKT ve not
+function orderField(o) {
+  const r = orderExtra(o, f => f.field && f.k !== 'orderNote'), ls = o.lines.filter(l => LINE_FIELDS.some(f => l[f.k]));
+  if (!r.length && !ls.length && !o.orderNote) return '';
+  return `<div class="ofield">${r.length ? `<small>${r.map(esc).join(' · ')}</small>` : ''}${ls.length ? `<small>${ls.map(l => esc(lineText(l))).join('<br>')}</small>` : ''}${o.orderNote ? `<small class="onote">📋 ${esc(o.orderNote)}</small>` : ''}</div>`;
+}
+const lineText = l => `${l.qty} × ${prod(l.pid).name}` + (fieldRows(LINE_FIELDS, l).length ? ` (${fieldRows(LINE_FIELDS, l).map(([k, v]) => k === 'Son kullanma tarihi' ? 'SKT ' + v : k === 'Parti / lot no' ? 'Lot ' + v : v).join(', ')})` : '');
 // Sahada yüklemeciye gösterilen araç / randevu özeti
 function fieldInfo(s) {
   const rows = infoRows(s, f => f.field && f.k !== 'instructions'), ins = (s.info || {}).instructions;
@@ -433,12 +461,13 @@ function vOffice() {
       <div class="grid g3"><div><label>Sipariş no</label><input value="${esc(o.no)}" oninput="ui.draft.orders[${i}].no=this.value" placeholder="SIP-2001"></div>
       <div><label>Müşteri</label><input value="${esc(o.customer)}" oninput="ui.draft.orders[${i}].customer=this.value"></div>
       <div style="display:flex;align-items:flex-end;justify-content:flex-end">${d.orders.length > 1 ? `<button class="btn sm" onclick="ui.draft.orders.splice(${i},1);render()">Siparişi kaldır</button>` : ''}</div></div>
-      ${orderInfoGrid(o, `ui.draft.orders[${i}]`)}
       ${o.lines.map((l, j) => `<div class="line"><select ${l.ssccs ? 'disabled' : ''} onchange="ui.draft.orders[${i}].lines[${j}].pid=this.value;render()" aria-label="Ürün">${st.products.map(p => `<option value="${p.id}" ${l.pid === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.l}×${p.w}×${p.h} cm · ${p.kg} kg${p.adr ? ' · ADR' : ''}${p.fragile ? ' · kırılgan' : ''}</option>`).join('')}</select>
         <input type="number" min="1" value="${l.qty}" ${l.ssccs ? `disabled title="${l.ssccs.length} SSCC dosyadan geldi"` : ''} oninput="ui.draft.orders[${i}].lines[${j}].qty=+this.value" aria-label="Adet">
         <button class="btn sm" onclick="const L=ui.draft.orders[${i}].lines;L.splice(${j},1);if(!L.length)L.push({pid:st.products[0].id,qty:1});render()" aria-label="Satırı sil">✕</button></div>`).join('')}
       <button class="btn sm ghost" style="margin-top:8px" onclick="ui.draft.orders[${i}].lines.push({pid:st.products[0].id,qty:1});render()">+ Ürün satırı</button>
+      ${orderDetails(o, `ui.draft.orders[${i}]`, 'render()', 'do' + i, o.lines)}
     </div>`).join('')}
+    ${orderChecks(d.orders)}
     <div class="row" style="justify-content:space-between">
       <button class="btn" onclick="ui.draft.orders.push({no:'',customer:'',lines:[{pid:st.products[0].id,qty:1}]});render()">+ Sipariş ekle</button>
       <div class="row"><button class="btn" onclick="previewDraft()">Yükleme planını önizle</button><button class="btn primary" onclick="createShipment()">Aracı ata</button></div>
@@ -546,7 +575,7 @@ function detail(id) {
   ${infoRows(s).length ? `<div class="sub" style="margin-bottom:14px"><h3 style="margin-top:0">Araç, sürücü ve belgeler</h3>${kvList(infoRows(s).map(([k, v, f]) => [k + (f.priv ? ' 🔒' : ''), v]))}</div>` : ''}
   <div class="grid g2">
     <div class="sub"><h3>Siparişler</h3>${s.orders.map(o => { const rm = s.units.filter(u => u.order === o.no && u.removed).length;
-      return `<p style="margin:8px 0 4px"><b>${esc(o.no)}</b> · ${esc(o.customer)}${['ATANDI', 'HAZIR'].includes(s.status) && s.orders.length > 1 ? ` <button class="btn sm ghost" onclick="dropOrder(${J(s.id)},${J(o.no)})">Siparişi araçtan çıkar</button>` : ''}</p><small>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join(' · ')}${rm ? ` · <b style="color:var(--err)">${rm} birim çıkarıldı</b>` : ''}${orderExtra(o).length ? '<br>' + orderExtra(o).map(esc).join(' · ') : ''}</small>`; }).join('')}</div>
+      return `<p style="margin:8px 0 4px"><b>${esc(o.no)}</b> · ${esc(o.customer)}${['ATANDI', 'HAZIR'].includes(s.status) && s.orders.length > 1 ? ` <button class="btn sm ghost" onclick="dropOrder(${J(s.id)},${J(o.no)})">Siparişi araçtan çıkar</button>` : ''}</p><small>${o.lines.map(l => esc(lineText(l))).join(' · ')}${rm ? ` · <b style="color:var(--err)">${rm} birim çıkarıldı</b>` : ''}${orderExtra(o).length ? '<br>' + orderExtra(o).map(esc).join(' · ') : ''}</small>`; }).join('')}</div>
     <div class="sub"><h3>Zaman çizelgesi</h3><table><tbody>
       <tr><td>Atama</td><td>${fdt(s.times.created)}</td></tr><tr><td>Doğrulama tamam</td><td>${fdt(s.times.prepDone)}</td></tr>
       <tr><td>Yükleme başladı</td><td>${fdt(s.times.loadStart)}</td></tr><tr><td>Yükleme bitti</td><td>${fdt(s.times.loadDone)}</td></tr>
@@ -595,7 +624,8 @@ function resetLoading(id, plate) {
 function editShipment(id, keep) {
   const s = byId(id), loaders = st.users.filter(u => u.role === 'yuklemeci' && u.active);
   if (!keep || !ui.tmp.ed || ui.tmp.ed.id !== id) ui.tmp.ed = { id, plate: s.plate, vtype: s.vtype, loaderId: s.loaderId, seal: s.seal, tare: s.tare,
-    info: JSON.parse(JSON.stringify(s.info || {})), orderInfo: Object.fromEntries(s.orders.map(o => [o.no, Object.fromEntries(ORDER_FIELDS.map(f => [f.k, o[f.k] || '']))])) };
+    info: JSON.parse(JSON.stringify(s.info || {})), orderInfo: Object.fromEntries(s.orders.map(o => [o.no, Object.assign(Object.fromEntries(ORDER_FIELDS.filter(f => o[f.k] != null).map(f => [f.k, o[f.k]])),
+      { lines: o.lines.map(l => Object.fromEntries(LINE_FIELDS.filter(f => l[f.k] != null).map(f => [f.k, l[f.k]]))) })])) };
   const e = ui.tmp.ed, m = $('#modal'), top = m.scrollTop;
   openModal(`<div class="card-h"><h2>${esc(s.plate)} · düzenle</h2><button class="btn" onclick="detail(${J(id)})">Vazgeç</button></div>
   <form onsubmit="event.preventDefault();saveEdit(${J(id)})">
@@ -609,7 +639,8 @@ function editShipment(id, keep) {
   <h3 style="margin:16px 0 8px">Araç, sürücü ve belge bilgileri</h3>
   ${infoSections(e.info, 'ui.tmp.ed.info', `editShipment(${J(id)},true)`, { plate: e.plate !== s.plate ? e.plate : '', seal: e.seal, adr: draftAdr(s.orders) })}
   <h3 style="margin:16px 0 8px">Sipariş bilgileri</h3>
-  ${s.orders.map(o => `<div class="order-box"><b>${esc(o.no)}</b> · ${esc(o.customer)}${orderInfoGrid(e.orderInfo[o.no], `ui.tmp.ed.orderInfo[${J(o.no)}]`)}</div>`).join('')}
+  ${s.orders.map(o => `<div class="order-box"><b>${esc(o.no)}</b> · ${esc(o.customer)}${orderDetails(e.orderInfo[o.no], `ui.tmp.ed.orderInfo[${J(o.no)}]`, `editShipment(${J(id)},true)`, 'eo' + o.no, o.lines)}</div>`).join('')}
+  ${orderChecks(s.orders.map(o => Object.assign({}, e.orderInfo[o.no], { no: o.no, lines: o.lines.map((l, j) => Object.assign({ pid: l.pid }, e.orderInfo[o.no].lines[j])) })))}
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary">Kaydet</button></div>
   </form><p class="muted">Değişiklikler olay kaydına yazılır. Araç tipi küçülürse kapasite yeniden kontrol edilir.</p>`);
   if (keep) m.scrollTop = top;
@@ -727,7 +758,7 @@ ${(() => { const r = infoRows(s, f => !f.priv && f.k !== 'seal2'); if (!r.length
 
 <h2>Siparişler</h2><table><thead><tr><th>Sipariş</th><th>Müşteri</th><th>İçerik</th><th>Birim</th></tr></thead><tbody>
 ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no), r = us.filter(u => u.removed).length;
-  return `<tr><td><b>${esc(o.no)}</b>${orderExtra(o).length ? '<br><small>' + orderExtra(o).map(esc).join('<br>') + '</small>' : ''}</td><td>${esc(o.customer)}</td><td>${o.lines.map(l => `${l.qty} × ${esc(prod(l.pid).name)}`).join('<br>')}</td><td>${us.length - r}${r ? ` <span class="bad">(${r} çıkarıldı)</span>` : ''}</td></tr>`; }).join('')}</tbody></table>
+  return `<tr><td><b>${esc(o.no)}</b>${orderExtra(o, f => !f.priv).length ? '<br><small>' + orderExtra(o, f => !f.priv).map(esc).join('<br>') + '</small>' : ''}</td><td>${esc(o.customer)}</td><td>${o.lines.map(l => esc(lineText(l))).join('<br>')}</td><td>${us.length - r}${r ? ` <span class="bad">(${r} çıkarıldı)</span>` : ''}</td></tr>`; }).join('')}</tbody></table>
 
 <h2>Kantar ve mühür kontrolü</h2><table><tbody>
 ${row('Ölçülen ağırlık', s.weigh ? `<b>${fmt(s.weigh.kg)} kg</b> · ${fdt(s.weigh.t)} · ${esc(s.weigh.who)}` : '—')}
@@ -781,7 +812,7 @@ function loaderFlow(s) {
     body = `<h3>1 · Hazırlık alanı barkod doğrulama</h3><p class="muted" style="margin-top:4px">Hazırlık alanındaki tüm yüklerin barkodunu okutun. Tüm ürünler doğrulanmadan yükleme başlatılamaz.</p>
     ${flashHTML(s)}${issueBanner(s)}${s.status === 'ATANDI' ? scanForm('prepScan') : ''}
     <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b><div class="row">${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.sscc ? '(00)' + next.sscc : next.code)})">Demo: sıradaki barkodu okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)})">${ic('sorun-uyari')}Sorun bildir</button></div></div>${bar(sc, n, sc === n)}
-    ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no); return `<div class="sub" style="margin-top:12px"><b>${esc(o.no)}</b> · ${esc(o.customer)} <small>(${us.filter(u => u.scanned && !u.removed).length}/${us.filter(u => !u.removed).length})</small>
+    ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no); return `<div class="sub" style="margin-top:12px"><b>${esc(o.no)}</b> · ${esc(o.customer)} <small>(${us.filter(u => u.scanned && !u.removed).length}/${us.filter(u => !u.removed).length})</small>${orderField(o)}
       <div class="units">${us.map(u => `<span class="u ${u.removed ? 'rm' : u.issue ? 'iss' : u.scanned ? 'on' + (u.pending ? ' pend' : '') : ''}" title="${esc(prod(u.pid).name)}${u.sscc ? ' · SSCC ' + esc(u.sscc) : ''}${u.removed ? ' · çıkarıldı' : u.issue ? ' · ' + ISSUE[u.issue.type] : u.pending ? ' · gönderilmeyi bekliyor' : ''}">${u.removed ? '✕ ' : u.issue ? '⚠ ' : u.pending ? '⏳ ' : u.scanned ? '✓ ' : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
     <button class="btn accent lg" style="margin-top:16px" ${s.status === 'HAZIR' && !openIssues(s).length ? '' : 'disabled'} onclick="act(${J(s.id)},'start')">✓ Yükler Burada · yükleme planını başlat</button>`;
   } else if (s.status === 'YUKLENIYOR') {
@@ -826,7 +857,7 @@ function vForklift() {
   else if (!cur) main = `<div class="flash ok">✓ Tüm yükler plana uygun yerleştirildi. Yüklemeci görevi kapatıp aracı kantara gönderecek.</div>`;
   else main = `<small class="muted">Sıradaki yük · ${s.step + 1} / ${n}</small>
     <div class="big-code">${esc(cur.code)}</div>${(u => u && u.sscc ? `<small class="muted">SSCC ${esc(ssccText(u.sscc))}</small>` : '')(s.units.find(u => u.code === cur.code))}
-    <div style="margin-top:4px"><b>${esc(cur.name)}</b> · ${esc(cur.order)} · ${fmt(cur.kg)} kg ${tags(prod(cur.pid))}</div>
+    <div style="margin-top:4px"><b>${esc(cur.name)}</b> · ${esc(cur.order)}${cur.stop ? ` · <span class="tag t-st">${cur.stop}. durak</span>` : ''} · ${fmt(cur.kg)} kg ${tags(prod(cur.pid))}</div>
     <div class="instr"><div><small>Sıra (kabinden)</small><b>${cur.row}</b></div><div><small>Konum</small><b>${cur.side}</b></div><div><small>Kat</small><b>${cur.layer === 1 ? 'Taban' : cur.layer + '. kat'}</b></div><div><small>Yön</small><b style="font-size:15px">${cur.orient}</b></div></div>
     ${cur.layer > 1 ? `<div class="note w">Bu yük, aynı konumdaki ${cur.layer - 1}. kattaki yükün üzerine konacak.</div>` : ''}
     ${cur.adr ? '<div class="note w">⚠ ADR’li yük: üzerine yük koymayın, sızıntı ve hasar kontrolü yapın.</div>' : ''}
