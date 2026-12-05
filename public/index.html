@@ -293,6 +293,42 @@ textarea{resize:vertical}
 .hcta h2{color:#fff;margin:0 0 8px}
 .hcta p{color:#cfcde6;margin:0 0 20px}
 .hcta .btn{background:#85ced1;color:#14103f;border-color:#85ced1}
+/* mobil: sıkı üst çubuk ve kart görünümlü araç listesi */
+@media(max-width:700px){
+  .head-in{display:grid;grid-template-columns:1fr auto;gap:6px 10px;min-height:0;padding-top:8px;padding-bottom:6px}
+  .logo small{display:none}
+  .who{grid-column:2;grid-row:1;gap:6px}
+  nav.tabs{grid-column:1/-1;grid-row:2;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -4px;padding:2px 4px}
+  nav.tabs::-webkit-scrollbar{display:none}
+  nav.tabs button{white-space:nowrap;padding:7px 14px;flex:none}
+}
+@media(max-width:560px){
+  #meName{display:none}
+  .page-head{margin:4px 0 18px}.page-head p{font-size:16px}
+  .ship-tbl thead{display:none}
+  .ship-tbl,.ship-tbl tbody{display:block}
+  .ship-tbl tr{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;padding:14px 4px;border-bottom:1px solid var(--line)}
+  .ship-tbl td{display:block;padding:0;border:0;background:none!important}
+  .ship-tbl .c-pl{grid-column:1;grid-row:1}.ship-tbl .c-st{grid-column:2;grid-row:1;text-align:right}
+  .ship-tbl .c-vt,.ship-tbl .c-ld,.ship-tbl .c-or{grid-column:1/-1;font-size:13px;color:var(--muted)}
+  .ship-tbl .c-vt{grid-row:2}.ship-tbl .c-ld{grid-column:2;grid-row:2;text-align:right}
+  .ship-tbl .c-pr,.ship-tbl .c-ac{grid-column:1/-1}
+  .ship-tbl .c-ac .row{flex-wrap:wrap!important}.ship-tbl .c-ac .btn{flex:1}
+  .btn{white-space:normal;text-align:center;line-height:1.25}
+  #modal{padding:12px 8px}#modal .box{padding:18px;border-radius:20px}
+  .veh-pick{display:flex;overflow-x:auto;gap:10px;scroll-snap-type:x mandatory;scrollbar-width:none;margin:0 -16px 14px!important;padding:4px 16px 6px;scroll-padding:0 16px}
+  .veh-pick::-webkit-scrollbar{display:none}
+  .veh-pick .list-item{flex:0 0 min(78%,260px);scroll-snap-align:center;padding:12px 14px}
+  .veh-pick .list-item:hover{transform:none}
+  .veh-pick .empty{flex:1 0 100%}
+  .stepper{flex-wrap:nowrap;gap:4px;margin:2px 0 16px}
+  .stepper div{min-width:0;flex:1;padding:7px 2px;font-size:0;gap:0}
+  .stepper div.now{flex:3.6;font-size:12px;padding:7px 8px;white-space:nowrap;overflow:hidden}
+  .stepper div.now span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .scan input{font-size:16px;padding:10px 6px 10px 12px;min-width:0;letter-spacing:0}
+  .scan .btn{padding-left:14px;padding-right:14px}
+  .tbl{background:linear-gradient(to right,var(--surface) 30%,transparent) left/28px 100% no-repeat local,linear-gradient(to left,var(--surface) 30%,transparent) right/28px 100% no-repeat local,radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.22),transparent) left/10px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.22),transparent) right/10px 100% no-repeat scroll}
+}
 /* panel hareketleri */
 #app.pm-enter>*{animation:pm-up .55s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(var(--i,0)*70ms - var(--pt,0ms))}
 #app.pm-enter .kpi,#app.pm-enter .list-item{animation:pm-up .5s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(120ms + var(--j,0)*55ms - var(--pt,0ms))}

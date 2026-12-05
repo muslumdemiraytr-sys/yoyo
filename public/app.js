@@ -490,6 +490,7 @@ function safeRender() {
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender) { pendingRender = false; safeRender(); } }, 0));
 function render() {
   if (!st) return;
+  const vp = document.querySelector('#app .veh-pick'), vpLeft = vp ? vp.scrollLeft : null;
   const prevView = $('#app').dataset.view, prevBars = prevView === ui.tab ? [...document.querySelectorAll('#app .progress i')].map(i => { const w = i.parentNode.getBoundingClientRect().width; return w ? (i.getBoundingClientRect().width / w * 100).toFixed(2) + '%' : i.style.width; }) : [];
   $('#head').hidden = false;
   $('#meName').textContent = `${st.me.name} · ${ROLE[st.me.role]}`;
@@ -498,6 +499,14 @@ function render() {
   $('#app').dataset.view = ui.tab;
   const si = $('#scanIn'); if (si && !matchMedia('(pointer:coarse)').matches) si.focus();
   panelMotion(prevView !== ui.tab, prevBars);
+  // mobilde araç şeridi yatay kayar: güncellemede kaydırma korunur, girişte seçili araç ortalanır
+  const vp2 = document.querySelector('#app .veh-pick');
+  if (vp2 && vp2.scrollWidth > vp2.clientWidth) {
+    const sel = vp2.querySelector('.sel'), sid = sel ? sel.dataset.sid : null;
+    if (prevView === ui.tab && vpLeft != null && sid === ui.vpSel) vp2.scrollLeft = vpLeft;
+    else if (sel) vp2.scrollLeft = sel.offsetLeft - vp2.offsetLeft - (vp2.clientWidth - sel.offsetWidth) / 2;
+    ui.vpSel = sid;
+  }
 }
 function pageHead() {
   const sh = st.shipments, activeN = sh.filter(s => s.status !== 'SEVK').length, loading = sh.filter(s => s.status === 'YUKLENIYOR').length;
@@ -701,12 +710,12 @@ function vOffice() {
   return `
   <div class="card">
     <div class="card-h"><h2>Araçlar ve Sevkiyatlar</h2><span class="muted"><i class="ldot" aria-hidden="true"></i>${st.shipments.length} kayıt · canlı</span></div>
-    ${list.length ? `<div class="tbl"><table><thead><tr><th>Plaka</th><th>Araç</th><th>Yüklemeci</th><th>Siparişler</th><th>Durum</th><th>İlerleme</th><th></th></tr></thead><tbody>
+    ${list.length ? `<div class="tbl"><table class="ship-tbl"><thead><tr><th>Plaka</th><th>Araç</th><th>Yüklemeci</th><th>Siparişler</th><th>Durum</th><th>İlerleme</th><th></th></tr></thead><tbody>
     ${list.map(s => { const L = live(s), n = L.length, sc = L.filter(u => u.scanned).length, ld = L.filter(u => u.loaded).length, prep = s.status === 'ATANDI' || s.status === 'HAZIR', oi = openIssues(s).length;
-      return `<tr data-sid="${esc(s.id)}" data-st="${s.status}"><td><b>${esc(s.plate)}</b></td><td>${VT[s.vtype].name}</td><td>${esc(s.loader)}</td><td>${s.orders.map(o => esc(o.no)).join(', ')}</td>
-      <td>${badge(s.status)}${oi ? ` <span class="tag t-adr" title="Ofis kararı bekliyor">⚠ ${oi} sorun</span>` : ''}${s.errors ? ` <span class="tag t-fr">${s.errors} hata</span>` : ''}</td>
-      <td><small>${prep ? 'Doğrulama' : 'Yükleme'} ${prep ? sc : ld}/${n}</small>${bar(prep ? sc : ld, n, s.status === 'SEVK')}</td>
-      <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button><button class="btn sm" onclick="printLabels(${J(s.id)})">Etiket</button></div></td></tr>`; }).join('')}
+      return `<tr data-sid="${esc(s.id)}" data-st="${s.status}"><td class="c-pl"><b>${esc(s.plate)}</b></td><td class="c-vt">${VT[s.vtype].name}</td><td class="c-ld">${esc(s.loader)}</td><td class="c-or">${s.orders.map(o => esc(o.no)).join(', ')}</td>
+      <td class="c-st">${badge(s.status)}${oi ? ` <span class="tag t-adr" title="Ofis kararı bekliyor">⚠ ${oi} sorun</span>` : ''}${s.errors ? ` <span class="tag t-fr">${s.errors} hata</span>` : ''}</td>
+      <td class="c-pr"><small>${prep ? 'Doğrulama' : 'Yükleme'} ${prep ? sc : ld}/${n}</small>${bar(prep ? sc : ld, n, s.status === 'SEVK')}</td>
+      <td class="c-ac"><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button><button class="btn sm" onclick="printLabels(${J(s.id)})">Etiket</button></div></td></tr>`; }).join('')}
     </tbody></table></div>` : `<div class="empty">${ill('bos-arac-listesi', 220)}Henüz araç ataması yok.</div>`}
   </div>
 
@@ -1092,7 +1101,7 @@ function vLoader() {
   const mine = st.shipments;
   if (!mine.find(s => s.id === ui.shipSel)) { const a = mine.find(s => s.status !== 'SEVK') || mine[mine.length - 1]; ui.shipSel = a ? a.id : null; }
   const s = byId(ui.shipSel);
-  return `<div class="grid g3" style="margin-bottom:16px">${[...mine].reverse().map(x => `<div class="list-item ${x.id === ui.shipSel ? 'sel' : ''}" data-sid="${esc(x.id)}" data-st="${x.status}" onclick="ui.shipSel=${J(x.id)};ui.flash=null;ui.tmp={};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name} · ${live(x).length} birim${openIssues(x).length ? ' · ⚠' : ''}</small></div>${badge(x.status)}</div>`).join('') || `<div class="card empty" style="grid-column:1/-1">${ill('bos-arac-listesi')}Size atanmış araç yok. Ofis atama yaptığında burada görünecek.</div>`}</div>
+  return `<div class="grid g3 veh-pick" style="margin-bottom:16px">${[...mine].reverse().map(x => `<div class="list-item ${x.id === ui.shipSel ? 'sel' : ''}" data-sid="${esc(x.id)}" data-st="${x.status}" onclick="ui.shipSel=${J(x.id)};ui.flash=null;ui.tmp={};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name} · ${live(x).length} birim${openIssues(x).length ? ' · ⚠' : ''}</small></div>${badge(x.status)}</div>`).join('') || `<div class="card empty" style="grid-column:1/-1">${ill('bos-arac-listesi')}Size atanmış araç yok. Ofis atama yaptığında burada görünecek.</div>`}</div>
   ${s ? loaderFlow(s) : ''}`;
 }
 function loaderFlow(s) {
@@ -1139,7 +1148,7 @@ function vForklift() {
   const act_ = st.shipments.filter(s => s.status === 'YUKLENIYOR');
   if (!act_.find(s => s.id === ui.flSel)) ui.flSel = act_[0] ? act_[0].id : null;
   const s = byId(ui.flSel);
-  const head = `<div class="grid g3" style="margin-bottom:16px">${act_.map(x => `<div class="list-item ${x.id === ui.flSel ? 'sel' : ''}" data-sid="${esc(x.id)}" data-st="${x.status}" onclick="ui.flSel=${J(x.id)};ui.flash=null;render()"><div><b>${esc(x.plate)}</b><br><small>${esc(x.loader)} · ${live(x).filter(u => u.loaded).length}/${live(x).length}</small></div>${badge(x.status)}</div>`).join('')}</div>`;
+  const head = `<div class="grid g3 veh-pick" style="margin-bottom:16px">${act_.map(x => `<div class="list-item ${x.id === ui.flSel ? 'sel' : ''}" data-sid="${esc(x.id)}" data-st="${x.status}" onclick="ui.flSel=${J(x.id)};ui.flash=null;render()"><div><b>${esc(x.plate)}</b><br><small>${esc(x.loader)} · ${live(x).filter(u => u.loaded).length}/${live(x).length}</small></div>${badge(x.status)}</div>`).join('')}</div>`;
   if (!s) return head + `<div class="card empty">${ill('bos-arac-listesi')}Şu anda yüklemesi başlatılmış araç yok.<br><small>Yüklemeci “Yükler Burada” onayını verdiğinde plan burada otomatik açılır.</small></div>`;
   const seq = s.plan.seq, cur = seq[s.step], pp = pendingPhoto(s), n = seq.length;
   let main;
