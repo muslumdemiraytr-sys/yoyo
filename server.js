@@ -2,8 +2,8 @@
 /* =========================================================
    YOYO – Yükleme ve Operasyon Yönetim Platformu · Sunucu
    Bağımlılıksız Node.js (v18+) sunucusu:
-   - Ortak veri: data/db.json (her değişiklikte güvenli yazım)
-   - Fotoğraf kanıtları: data/photos/*.jpg
+   - Kalıcı depo (store.js): DATABASE_URL varsa PostgreSQL, yoksa data/ klasörü
+   - Fotoğraf kanıtları SHA-256 parmak iziyle saklanır
    - Canlı güncelleme: Server-Sent Events (/api/events)
    - Rol tabanlı yetki: ofis / yuklemeci / forklift (PIN ile giriş)
    ========================================================= */
@@ -20,9 +20,9 @@ const clientIp = req => (TRUST_PROXY && String(req.headers['x-forwarded-for'] ||
 const isHttps = req => TRUST_PROXY ? req.headers['x-forwarded-proto'] === 'https' : !!req.socket.encrypted;
 const PUB = path.join(__dirname, 'public');
 const DATA = process.env.YOYO_DATA || path.join(__dirname, 'data');
-const PHOTOS = path.join(DATA, 'photos');
-const DBF = path.join(DATA, 'db.json');
-fs.mkdirSync(PHOTOS, { recursive: true });
+fs.mkdirSync(DATA, { recursive: true });
+const store = require('./store')({ DATA });
+const { sha256 } = require('./store');
 
 /* ---------- yardımcılar ---------- */
 const hashPin = (pin, salt = crypto.randomBytes(8).toString('hex')) => salt + ':' + crypto.scryptSync(String(pin), salt, 32).toString('hex');
@@ -73,30 +73,34 @@ function newShipment(d, x, actor) {
   s.log.push({ t: Date.now(), who: actor, msg: `Araç atandı: ${s.plate} → ${s.loader}, ${units.length} birim.`, type: 'info' });
   return s;
 }
-function load() {
-  try { return JSON.parse(fs.readFileSync(DBF, 'utf8')); }
-  catch (e) { if (e.code !== 'ENOENT') { console.error('db.json okunamadı:', e.message); process.exit(1); } const d = seed(); write(d); return d; }
-}
-function write(d) { const tmp = DBF + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(d)); fs.renameSync(tmp, DBF); }
-let db = load();
-// YOYO_ADMIN_PIN tanımlıysa ofis yöneticisi PIN'i her açılışta bu değere eşitlenir (unutulan PIN'i sıfırlamak için de kullanılır)
-if (ENV_PIN) { const a = db.users.find(u => u.id === 'U1'); if (a && !checkPin(ENV_PIN, a.pin)) { a.pin = hashPin(ENV_PIN); a.active = true; write(db); } }
-console.log(`Ofis Yöneticisi PIN kaynağı: ${ENV_PIN ? 'YOYO_ADMIN_PIN (' + ENV_PIN.length + ' hane)' : 'varsayılan'}`);
+let db = null;
 let version = Date.now();
 const clients = new Set();
-function changed() { version++; write(db); for (const c of clients) c.write(`data: ${version}\n\n`); }
+// Kayıtlar sırayla yazılır; yazım bitmeden istemciye "tamam" denmez
+let saveQ = Promise.resolve();
+function changed() {
+  version++;
+  const p = saveQ.then(() => store.save(db));
+  saveQ = p.catch(e => console.error('Kayıt hatası:', e.message));
+  for (const c of clients) c.write(`data: ${version}\n\n`);
+  return p;
+}
 setInterval(() => { for (const c of clients) c.write(': ping\n\n'); }, 25000);
 
 /* ---------- oturum ---------- */
-const sessions = new Map(); // token -> {uid, exp}
+const sessions = new Map(); // sha256(token) -> {uid, exp}  (ham token saklanmaz)
 const fails = new Map();    // ip -> {n, t}
 const TTL = 12 * 3600 * 1000;
+const tokenOf = req => { const m = /(?:^|;\s*)yoyo_s=([a-f0-9]+)/.exec(req.headers.cookie || ''); return m ? sha256(m[1]) : null; };
 function currentUser(req) {
-  const m = /(?:^|;\s*)yoyo_s=([a-f0-9]+)/.exec(req.headers.cookie || '');
-  if (!m) return null;
-  const s = sessions.get(m[1]);
-  if (!s || s.exp < Date.now()) { sessions.delete(m && m[1]); return null; }
-  s.exp = Date.now() + TTL;
+  const h = tokenOf(req);
+  if (!h) return null;
+  const s = sessions.get(h);
+  if (!s || s.exp < Date.now()) { if (s) { sessions.delete(h); store.deleteSession(h).catch(() => {}); } return null; }
+  // süre uzatımı: yalnızca bir saatten fazla ilerlediyse depoya yaz
+  const ne = Date.now() + TTL;
+  if (ne - s.exp > 3600 * 1000) store.putSession(h, s.uid, ne).catch(() => {});
+  s.exp = ne;
   const u = db.users.find(u => u.id === s.uid && u.active);
   return u || null;
 }
@@ -123,16 +127,22 @@ function serveFile(res, file, extraHeaders = {}) {
     res.end(buf);
   });
 }
-function savePhoto(s, tag, dataUrl) {
+// Fotoğrafı doğrular (işlem kurallarından önce, eşzamanlı)
+function parsePhoto(dataUrl) {
   const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
   if (!m) throw new Error('Geçersiz fotoğraf');
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length > 4 * 1024 * 1024) throw new Error('Fotoğraf çok büyük');
   const magic = buf.subarray(0, 4).toString('hex');
   if (!(magic.startsWith('ffd8') || magic === '89504e47' || magic === '52494646')) throw new Error('Dosya bir fotoğraf değil');
-  const file = `${s.id}-${tag}-${Date.now()}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
-  fs.writeFileSync(path.join(PHOTOS, file), buf);
-  return '/photos/' + file;
+  return { mime: 'image/' + m[1], buf };
+}
+// Fotoğrafı kalıcı depoya yazar; adres ve SHA-256 parmak izi döner
+async function savePhoto(s, tag, dataUrl) {
+  const { mime, buf } = parsePhoto(dataUrl);
+  const id = `${s.id}-${tag}-${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`;
+  const r = await store.putPhoto(id, s.id, mime, buf);
+  return { url: '/photos/' + id, sha256: r.sha256 };
 }
 const P = id => db.products.find(p => p.id === id) || { name: '?', kg: 0 };
 const log = (s, who, msg, type = 'info') => s.log.push({ t: Date.now(), who, msg, type });
@@ -216,12 +226,13 @@ const ACTIONS = {
     const m = !un ? `HATA: ${code} bu araca ait değil!` : un.loaded ? `${code} zaten yüklendi.` : `SIRA DIŞI: önce ${cur.code} yüklenmeli.`;
     log(s, u.name, m + ` (okutulan: ${code})`, 'err'); return err(m);
   } },
-  photo: { roles: ['forklift', 'yuklemeci'], fn(s, u, b) {
+  photo: { roles: ['forklift', 'yuklemeci'], async fn(s, u, b) {
     if (s.status !== 'YUKLENIYOR') return err('Araç yükleme aşamasında değil.');
     const st = E.pendingPhoto(s);
     if (!st || st.id !== b.stage) return warn('Bu aşama için fotoğraf beklenmiyor.');
-    const url = savePhoto(s, st.id, b.data);
-    s.photos.push({ id: s.id + '-' + st.id, stage: st.id, name: st.name, url, t: Date.now(), who: u.name });
+    const ph = await savePhoto(s, st.id, b.data);
+    if (E.pendingPhoto(s) !== st) { const again = E.pendingPhoto(s); if (!again || again.id !== st.id) return warn('Bu fotoğraf başka bir cihazdan zaten eklendi.'); }
+    s.photos.push({ id: s.id + '-' + st.id, stage: st.id, name: st.name, url: ph.url, sha256: ph.sha256, t: Date.now(), who: u.name });
     log(s, u.name, `Fotoğraf kanıtı eklendi: ${st.name}`, 'ok');
     return ok(`Fotoğraf kaydedildi: ${st.name}`);
   } },
@@ -232,24 +243,26 @@ const ACTIONS = {
     log(s, u.name, 'Yükleme görevi kapatıldı, araç kantara yönlendirildi.', 'ok');
     return ok('Görev kapatıldı. Araç kantara gidiyor.');
   } },
-  weigh: { roles: ['yuklemeci'], fn(s, u, b) {
+  weigh: { roles: ['yuklemeci'], async fn(s, u, b) {
     if (s.status !== 'YUKLENDI') return err('Araç kantar aşamasında değil.');
     const kg = +b.kg; if (!(kg > 0)) return err('Kantar ağırlığını girin.');
     if (!b.photo) return err('Kantar fotoğrafı zorunlu.');
     const exp = s.tare + s.units.reduce((a, x) => a + P(x.pid).kg, 0), diff = (kg - exp) / exp, note = String(b.note || '').trim();
     if (Math.abs(diff) > TOL && !note) return err(`Sapma ${fmt(diff * 100)}% (tolerans ±${TOL * 100}%). Devam etmek için açıklama yazın veya yükü kontrol edin.`);
-    const url = savePhoto(s, 'kantar', b.photo);
-    s.weigh = { kg, expected: exp, diff, url, note, t: Date.now(), who: u.name }; s.status = 'TARTILDI'; s.times.weighed = Date.now();
+    const ph = await savePhoto(s, 'kantar', b.photo);
+    if (s.status !== 'YUKLENDI') return warn('Kantar sonucu başka bir cihazdan zaten kaydedildi.');
+    s.weigh = { kg, expected: exp, diff, url: ph.url, sha256: ph.sha256, note, t: Date.now(), who: u.name }; s.status = 'TARTILDI'; s.times.weighed = Date.now();
     log(s, u.name, `Kantar: ${fmt(kg)} kg (beklenen ${fmt(exp)}, sapma ${fmt(diff * 100)}%)${note ? ' · Not: ' + note : ''}`, Math.abs(diff) > TOL ? 'warn' : 'ok');
     return ok('Kantar sonucu kaydedildi.');
   } },
-  seal: { roles: ['yuklemeci'], fn(s, u, b) {
+  seal: { roles: ['yuklemeci'], async fn(s, u, b) {
     if (s.status !== 'TARTILDI') return err('Araç mühür aşamasında değil.');
     const no = norm(b.no); if (!no) return err('Mühür numarasını okutun veya girin.');
     if (no !== s.seal) { s.errors++; log(s, u.name, `Hatalı mühür numarası girildi: ${no}`, 'err'); return err(`HATA: ${no} bu araca verilen mühür değil. Ofisle iletişime geçin.`); }
     if (!b.photo) return err('Mühür fotoğrafı zorunlu.');
-    const url = savePhoto(s, 'muhur', b.photo);
-    s.sealCheck = { no, url, t: Date.now(), who: u.name }; s.status = 'SEVK'; s.times.sealed = Date.now();
+    const ph = await savePhoto(s, 'muhur', b.photo);
+    if (s.status !== 'TARTILDI') return warn('Mühür başka bir cihazdan zaten kaydedildi.');
+    s.sealCheck = { no, url: ph.url, sha256: ph.sha256, t: Date.now(), who: u.name }; s.status = 'SEVK'; s.times.sealed = Date.now();
     log(s, u.name, `Mühür ${no} doğrulandı ve takıldı. Araç SEVKE HAZIR.`, 'ok');
     return ok(`✓ ${s.plate} sevke hazır.`);
   } }
@@ -268,8 +281,8 @@ async function api(req, res, url) {
     const u = db.users.find(x => x.id === b.userId && x.active);
     if (!u || !checkPin(b.pin, u.pin)) { fails.set(ip, { n: (f && Date.now() - f.t < 600000 ? f.n : 0) + 1, t: Date.now() }); return send(res, 401, { error: 'PIN hatalı.' }); }
     fails.delete(ip);
-    const tok = crypto.randomBytes(24).toString('hex');
-    sessions.set(tok, { uid: u.id, exp: Date.now() + TTL });
+    const tok = crypto.randomBytes(24).toString('hex'), h = sha256(tok), exp = Date.now() + TTL;
+    sessions.set(h, { uid: u.id, exp }); await store.putSession(h, u.id, exp);
     return send(res, 200, { ok: true }, { 'Set-Cookie': `yoyo_s=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${TTL / 1000}${isHttps(req) ? '; Secure' : ''}` });
   }
 
@@ -277,7 +290,7 @@ async function api(req, res, url) {
   if (!u) return send(res, 401, { error: 'Oturum açın.' });
 
   if (p === '/api/logout' && m === 'POST') {
-    const t = /(?:^|;\s*)yoyo_s=([a-f0-9]+)/.exec(req.headers.cookie || ''); if (t) sessions.delete(t[1]);
+    const h = tokenOf(req); if (h) { sessions.delete(h); await store.deleteSession(h); }
     return send(res, 200, { ok: true }, { 'Set-Cookie': 'yoyo_s=; Path=/; Max-Age=0' });
   }
   if (p === '/api/state' && m === 'GET') return send(res, 200, view(u));
@@ -295,8 +308,8 @@ async function api(req, res, url) {
     if (u.role === 'yuklemeci' && s.loaderId !== u.id) return send(res, 403, { error: 'Bu araç size atanmamış.' });
     const b = await body(req);
     let flash;
-    try { flash = a.fn(s, u, b); } catch (e) { flash = err(e.message); }
-    changed();
+    try { flash = await a.fn(s, u, b); } catch (e) { flash = err(e.message); }
+    await changed();
     return send(res, 200, { flash });
   }
 
@@ -316,13 +329,14 @@ async function api(req, res, url) {
     const s = newShipment(db, b, u.name);
     const plan = E.makePlan(s.units, db.products, s.vtype);
     if (plan.unplaced || plan.overweight) return send(res, 200, { errors: ['Araç kapasitesi yetersiz: ' + plan.warnings.join(' ')] });
-    db.shipments.push(s); changed();
+    db.shipments.push(s); await changed();
     return send(res, 200, { ok: true, id: s.id });
   }
   mm = /^\/api\/shipments\/([\w-]+)$/.exec(p);
   if (mm && m === 'DELETE') {
     const s = db.shipments.find(x => x.id === mm[1]); if (!s) return send(res, 404, { error: 'Bulunamadı' });
-    db.shipments = db.shipments.filter(x => x !== s); changed();
+    db.shipments = db.shipments.filter(x => x !== s); await changed();
+    await store.deletePhotos(s.id);
     return send(res, 200, { ok: true });
   }
   if (p === '/api/products' && m === 'POST') {
@@ -330,14 +344,14 @@ async function api(req, res, url) {
     const n = String(b.name || '').trim(), l = +b.l, w = +b.w, h = +b.h, kg = +b.kg;
     if (!n || !(l > 0 && w > 0 && h > 0 && kg > 0)) return send(res, 200, { errors: ['Ad, ölçüler ve ağırlık zorunlu.'] });
     const id = 'P' + (Math.max(0, ...db.products.map(x => +x.id.slice(1) || 0)) + 1);
-    db.products.push({ id, name: n, l, w, h, kg, stack: !!b.stack, fragile: !!b.fragile, adr: String(b.adr || '').trim() }); changed();
+    db.products.push({ id, name: n, l, w, h, kg, stack: !!b.stack, fragile: !!b.fragile, adr: String(b.adr || '').trim() }); await changed();
     return send(res, 200, { ok: true });
   }
   if (p === '/api/users' && m === 'POST') {
     const b = await body(req);
     const n = String(b.name || '').trim();
     if (!n || !['ofis', 'yuklemeci', 'forklift'].includes(b.role) || !/^\d{4,8}$/.test(String(b.pin || ''))) return send(res, 200, { errors: ['Ad, rol ve 4–8 haneli PIN zorunlu.'] });
-    db.users.push({ id: uid('U'), name: n, role: b.role, pin: hashPin(b.pin), active: true }); changed();
+    db.users.push({ id: uid('U'), name: n, role: b.role, pin: hashPin(b.pin), active: true }); await changed();
     return send(res, 200, { ok: true });
   }
   mm = /^\/api\/users\/([\w-]+)$/.exec(p);
@@ -347,9 +361,10 @@ async function api(req, res, url) {
     if (b.pin != null) { if (!/^\d{4,8}$/.test(String(b.pin))) return send(res, 200, { errors: ['PIN 4–8 haneli rakam olmalı.'] }); t.pin = hashPin(b.pin); }
     if (b.active != null) {
       if (t.id === u.id) return send(res, 200, { errors: ['Kendi hesabınızı pasifleştiremezsiniz.'] });
-      t.active = !!b.active; if (!t.active) for (const [k, v] of sessions) if (v.uid === t.id) sessions.delete(k);
+      t.active = !!b.active;
+      if (!t.active) { for (const [k, v] of sessions) if (v.uid === t.id) sessions.delete(k); await store.deleteSessionsOf(t.id); }
     }
-    changed(); return send(res, 200, { ok: true });
+    await changed(); return send(res, 200, { ok: true });
   }
   if (p === '/api/export' && m === 'GET') {
     const out = Object.assign({}, db, { users: db.users.map(pubUser), exportedAt: new Date().toISOString() });
@@ -364,7 +379,10 @@ async function handler(req, res) {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     if (url.pathname.startsWith('/photos/')) {
       if (!currentUser(req)) { res.writeHead(401); return res.end('Oturum açın'); }
-      return serveFile(res, path.join(PHOTOS, path.basename(url.pathname)), { 'Cache-Control': 'private, max-age=86400' });
+      const ph = await store.getPhoto(path.basename(url.pathname).replace(/\.(jpe?g|png|webp)$/i, ''));
+      if (!ph) { res.writeHead(404); return res.end('Bulunamadı'); }
+      res.writeHead(200, { 'Content-Type': ph.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(ph.buf);
     }
     const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname).replace(/^\/+/, '');
     const file = path.join(PUB, rel);
@@ -380,7 +398,15 @@ async function handler(req, res) {
 const cert = path.join(DATA, 'cert.pem'), key = path.join(DATA, 'key.pem');
 const useTLS = fs.existsSync(cert) && fs.existsSync(key);
 const server = useTLS ? https.createServer({ cert: fs.readFileSync(cert), key: fs.readFileSync(key) }, handler) : http.createServer(handler);
-server.listen(PORT, '0.0.0.0', () => {
+async function main() {
+  await store.init();
+  db = await store.load();
+  if (!db) { db = seed(); await store.save(db); }
+  // YOYO_ADMIN_PIN tanımlıysa ofis yöneticisi PIN'i her açılışta bu değere eşitlenir
+  if (ENV_PIN) { const a = db.users.find(u => u.id === 'U1'); if (a && !checkPin(ENV_PIN, a.pin)) { a.pin = hashPin(ENV_PIN); a.active = true; await store.save(db); } }
+  for (const x of await store.loadSessions()) if (x.exp > Date.now()) sessions.set(x.hash, { uid: x.uid, exp: x.exp });
+  console.log(`Depo: ${store.name} · Ofis Yöneticisi PIN kaynağı: ${ENV_PIN ? 'YOYO_ADMIN_PIN (' + ENV_PIN.length + ' hane)' : 'varsayılan'}`);
+  server.listen(PORT, '0.0.0.0', () => {
   const proto = useTLS ? 'https' : 'http';
   const ips = Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
   console.log(`\nYOYO çalışıyor (${proto}).`);
@@ -388,3 +414,5 @@ server.listen(PORT, '0.0.0.0', () => {
   ips.forEach(ip => console.log(`  Depodaki cihazlar: ${proto}://${ip}:${PORT}`));
   console.log(`  Veri klasörü:      ${DATA}\n  Durdurmak için Ctrl+C\n`);
 });
+}
+main().catch(e => { console.error('Başlatılamadı:', e.message); process.exit(1); });

@@ -10,7 +10,7 @@ Depodaki bir bilgisayarda çalışır; telefonlar, tabletler ve el terminalleri 
 1. Sunucu olacak bilgisayara **Node.js 18 veya üstünü** kurun: https://nodejs.org (LTS sürümü).
 2. `yoyo-app` klasörünü bu bilgisayara kopyalayın.
 
-Başka paket kurulumu gerekmez.
+Klasörde bir kez `npm install` çalıştırın (yalnızca PostgreSQL bağlantı paketi kurulur; yerel dosya modunda zorunlu değildir).
 
 ## Çalıştırma
 
@@ -67,9 +67,17 @@ Kurulumla gelen örnek hesaplar:
 
 ## Veriler ve yedek
 
-- Tüm kayıtlar: `data/db.json`
-- Fotoğraf kanıtları: `data/photos/`
-- **Yedek:** `data` klasörünü düzenli olarak harici diske veya buluta kopyalayın. Ofis panelinden JSON dışa aktarımı da alınabilir.
+Sistem iki depolama modunda çalışır; seçim otomatiktir:
+
+| Mod | Ne zaman | Nerede |
+|---|---|---|
+| **PostgreSQL** | `DATABASE_URL` tanımlıysa | Araçlar, ürünler, personel, oturumlar ve fotoğraflar veritabanında |
+| **Yerel dosya** | `DATABASE_URL` yoksa | `data/db.json`, `data/photos/`, `data/sessions.json` |
+
+- Her fotoğraf kanıtı **SHA-256 parmak iziyle** kaydedilir; sonradan değiştirilip değiştirilmediği doğrulanabilir.
+- Oturum anahtarları yalnızca özet (hash) olarak saklanır; sunucu yeniden başlasa da kullanıcılar oturumda kalır.
+- Bir araç silindiğinde fotoğrafları da silinir.
+- **Yedek:** PostgreSQL'de sağlayıcının yedeklemesini (Neon/Supabase otomatik yedek alır) kullanın; dosya modunda `data` klasörünü düzenli olarak kopyalayın. Ofis panelinden JSON dışa aktarımı da alınabilir.
 
 ## Eğitim / deneme modu
 
@@ -83,6 +91,7 @@ Canlı kullanımda **demo modunu açmayın**.
 | `PORT` | 8080 | Sunucu portu |
 | `YOYO_DATA` | `./data` | Veri klasörü |
 | `YOYO_DEMO` | kapalı | `1` ise demo düğmeleri görünür |
+| `DATABASE_URL` | yok | PostgreSQL bağlantı adresi; tanımlıysa kalıcı veritabanı kullanılır |
 
 ## İnternette yayınlama (Render)
 
@@ -92,14 +101,23 @@ Render → **New → Blueprint** → bu GitHub reposunu seçin → `YOYO_ADMIN_P
 | Değişken | Açıklama |
 |---|---|
 | `YOYO_ADMIN_PIN` | Ofis Yöneticisi PIN'i (yalnızca rakam). Mutlaka belirleyin. |
+| `DATABASE_URL` | PostgreSQL bağlantı adresi. Verilerin kalıcı olması için gerekli. |
 | `TRUST_PROXY=1` | Bulut vekil sunucusunun arkasında doğru IP ve HTTPS çerezi için |
 | `YOYO_SEED_DEMO=0` | Örnek personel ve araçları oluşturmaz |
 | `YOYO_DEMO=1` | Demo düğmelerini gösterir (deneme/tanıtım sitesi için) |
 
-> **Önemli:** Render'ın ücretsiz planında disk kalıcı değildir. Sunucu yeniden başladığında, yeni sürüm yüklendiğinde ya da 15 dakika kullanılmayıp uyuduğunda tüm kayıtlar ve fotoğraflar silinir. Ücretsiz kurulum tanıtım ve deneme içindir. Gerçek operasyon için kalıcı disk (Render ücretli plan + Disk, `YOYO_DATA` diskin yoluna ayarlanır) ya da depodaki yerel sunucu kurulumu kullanılmalıdır.
+### Kalıcı veritabanı bağlama (ücretsiz)
+
+Render'ın ücretsiz planında disk kalıcı değildir; `DATABASE_URL` olmadan her yeniden başlatmada kayıtlar silinir.
+
+1. https://neon.tech adresinde ücretsiz hesap açın → **New Project** (bölge: Frankfurt).
+2. **Connection string** değerini kopyalayın (`postgresql://...sslmode=require`).
+3. Render → **yoyo** servisi → **Environment** → `DATABASE_URL` anahtarına yapıştırın → **Save, rebuild and deploy**.
+4. Loglarda `Depo: PostgreSQL` satırını görün. Tablolar ilk açılışta otomatik oluşturulur.
+
+> Neon'un ücretsiz planı 0,5 GB depolama sunar; bir fotoğraf ~150–250 KB olduğundan yaklaşık 2.000–3.000 fotoğraf sığar. Pilot sonrası ücretli plana veya fotoğraflar için nesne deposuna (S3/R2) geçilmelidir.
 
 ## Sınırlar ve sonraki adımlar
 
 - Planlama motoru kural tabanlı bir optimizasyondur (ağırlık, istif, kırılganlık, ADR, taban yerleşimi). Gerçek yükleme verisi biriktikçe öğrenen bir modelle geliştirilebilir.
-- Tek sunucu bilgisayarında çalışır. Birden çok depo veya internet üzerinden erişim için bulut sunucusu ve gerçek bir veritabanına (ör. PostgreSQL) taşınmalıdır.
 - ERP/WMS entegrasyonu, LiDAR tarama ve kamera ile otomatik doğrulama vizyondaki sonraki sürümlerdir.

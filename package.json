@@ -8,5 +8,10 @@
     "start": "node server.js",
     "demo": "YOYO_DEMO=1 node server.js"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
 }
