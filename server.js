@@ -31,7 +31,7 @@ const checkPin = (pin, h) => {
   catch (e) { return false; }
 };
 const uid = p => p + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
-const { norm, fmt, pct, VT, PHOTO_STAGES, TOL, isSSCC, scanKey, gs1Check } = E;
+const { norm, fmt, pct, VT, PHOTO_STAGES, TOL, isSSCC, scanKey, gs1Check, live, openIssues, ISSUE } = E;
 const DEFAULT_SETTINGS = { gs1Prefix: '', gs1Ext: '0', ssccNext: 1 };
 
 /* ---------- veri ---------- */
@@ -257,10 +257,12 @@ const ACTIONS = {
       const m = other ? `HATA: ${code} başka araca ait (${other.plate}). Bu araca yüklenmemeli!` : `HATA: ${code} bu aracın siparişlerinde yok.`;
       log(s, u.name, m, 'err'); return err(m);
     }
+    if (un.removed) { s.errors++; log(s, u.name, `Çıkarılmış birim okutuldu: ${unitName(un)}`, 'err'); return err(`HATA: ${un.code} ofis tarafından araçtan çıkarıldı. Bu araca yüklenmemeli!`); }
+    if (un.issue) return warn(`${un.code} için bildirilen sorun ofis kararını bekliyor.`);
     if (un.scanned) return warn(`${un.code} zaten okutuldu.`);
     un.scanned = Date.now(); s.times.prepStart = s.times.prepStart || Date.now();
     log(s, u.name, `Barkod doğrulandı: ${unitName(un)}`, 'ok');
-    if (s.units.every(x => x.scanned)) {
+    if (live(s).every(x => x.scanned)) {
       s.status = 'HAZIR'; s.times.prepDone = Date.now();
       log(s, u.name, 'Tüm ürünler hazırlık alanında doğrulandı.', 'ok');
       return ok('Tüm ürünler doğrulandı. “Yükler Burada” onayını verebilirsiniz.');
@@ -269,6 +271,7 @@ const ACTIONS = {
   } },
   start: { roles: ['yuklemeci'], fn(s, u) {
     if (s.status !== 'HAZIR') return err('Tüm ürünler doğrulanmadan yükleme başlatılamaz.');
+    if (openIssues(s).length) return err('Ofis kararı bekleyen sorun var. Karar verilmeden yükleme başlatılamaz.');
     const p = E.makePlan(s.units, db.products, s.vtype);
     if (p.unplaced || p.overweight) return err('Plan oluşturulamadı: ' + p.warnings.join(' '));
     s.plan = p; s.status = 'YUKLENIYOR'; s.step = 0; s.times.loadStart = Date.now();
@@ -279,6 +282,8 @@ const ACTIONS = {
     if (s.status !== 'YUKLENIYOR') return err('Araç yükleme aşamasında değil.');
     if (E.pendingPhoto(s)) return err('Önce istenen fotoğrafı ekleyin.');
     const cur = s.plan.seq[s.step]; if (!cur) return warn('Tüm yükler zaten yerleştirildi.');
+    const cu = s.units.find(x => x.code === cur.code);
+    if (cu && cu.issue) return err(`${cur.code} için bildirilen sorun ofis kararını bekliyor.`);
     const code = scanKey(b.code), un = unitBy(s, code);
     if (un && un.code === cur.code) {
       un.loaded = Date.now(); s.step++;
@@ -311,7 +316,7 @@ const ACTIONS = {
     if (s.status !== 'YUKLENDI') return err('Araç kantar aşamasında değil.');
     const kg = +b.kg; if (!(kg > 0)) return err('Kantar ağırlığını girin.');
     if (!b.photo) return err('Kantar fotoğrafı zorunlu.');
-    const exp = s.tare + s.units.reduce((a, x) => a + P(x.pid).kg, 0), diff = (kg - exp) / exp, note = String(b.note || '').trim();
+    const exp = s.tare + live(s).reduce((a, x) => a + P(x.pid).kg, 0), diff = (kg - exp) / exp, note = String(b.note || '').trim();
     if (Math.abs(diff) > TOL && !note) return err(`Sapma ${fmt(diff * 100)}% (tolerans ±${TOL * 100}%). Devam etmek için açıklama yazın veya yükü kontrol edin.`);
     const ph = await savePhoto(s, 'kantar', b.photo);
     if (s.status !== 'YUKLENDI') return warn('Kantar sonucu başka bir cihazdan zaten kaydedildi.');
@@ -329,6 +334,92 @@ const ACTIONS = {
     s.sealCheck = { no, url: ph.url, sha256: ph.sha256, t: Date.now(), who: u.name }; s.status = 'SEVK'; s.times.sealed = Date.now();
     log(s, u.name, `Mühür ${no} doğrulandı ve takıldı. Araç SEVKE HAZIR.`, 'ok');
     return ok(`✓ ${s.plate} sevke hazır.`);
+  } },
+
+  /* ---------- istisnalar ---------- */
+  // Saha: bir birim için sorun bildir (hasarlı / eksik). Birim ofis kararına kadar ilerleyemez.
+  issue: { roles: ['yuklemeci', 'forklift'], async fn(s, u, b) {
+    if (!['ATANDI', 'HAZIR', 'YUKLENIYOR'].includes(s.status)) return err('Bu aşamada sorun bildirilemez.');
+    const un = unitBy(s, scanKey(b.code));
+    if (!un || un.removed) return err('Birim bu araçta bulunamadı.');
+    if (un.loaded) return err(`${un.code} zaten araca yüklendi.`);
+    if (un.issue) return warn(`${un.code} için zaten açık bir sorun var.`);
+    if (!ISSUE[b.type]) return err('Sorun türünü seçin.');
+    const note = String(b.note || '').trim().slice(0, 300);
+    if (b.type === 'diger' && !note) return err('“Diğer” için açıklama yazın.');
+    const ph = b.photo ? await savePhoto(s, 'sorun', b.photo) : null;
+    if (un.issue || un.removed) return warn('Bu birim için başka bir cihazdan işlem yapıldı.');
+    un.issue = { type: b.type, note, who: u.name, t: Date.now(), url: ph && ph.url, sha256: ph && ph.sha256 };
+    if (un.scanned && s.status !== 'YUKLENIYOR') un.scanned = null;
+    if (s.status === 'HAZIR') s.status = 'ATANDI';
+    log(s, u.name, `SORUN: ${unitName(un)} · ${ISSUE[b.type]}${note ? ' · ' + note : ''}`, 'warn');
+    return warn(`${un.code} için sorun bildirildi. Ofis kararı bekleniyor.`);
+  } },
+  // Ofis: soruna karar ver. remove = araçtan çıkar, ok = sorun giderildi (yenisi kondu / bulundu)
+  resolve: { roles: ['ofis'], fn(s, u, b) {
+    const un = s.units.find(x => x.code === b.code);
+    if (!un || !un.issue || un.removed) return warn('Bu birim için açık sorun yok.');
+    const note = String(b.note || '').trim().slice(0, 300), iss = un.issue;
+    if (b.decision === 'remove') {
+      if (live(s).length <= 1) return err('Aracın son birimi çıkarılamaz. Görev gereksizse kaydı silin.');
+      un.removed = { t: Date.now(), who: u.name, reason: ISSUE[iss.type] + (note ? ' · ' + note : '') };
+      if (s.plan) { const i = s.plan.seq.findIndex(x => x.code === un.code); if (i >= s.step) s.plan.seq.splice(i, 1); }
+      log(s, u.name, `KARAR: ${unitName(un)} araçtan çıkarıldı (${ISSUE[iss.type]})${note ? ' · ' + note : ''}`, 'warn');
+    } else if (b.decision === 'ok') {
+      if (s.status !== 'YUKLENIYOR') un.scanned = null;
+      log(s, u.name, `KARAR: ${unitName(un)} sorun giderildi, devam${note ? ' · ' + note : ''}${s.status !== 'YUKLENIYOR' ? ' (yeniden okutulacak)' : ''}`, 'ok');
+    } else return err('Karar seçin.');
+    un.issueClosed = (un.issueClosed || []).concat([Object.assign({}, iss, { decision: b.decision, by: u.name, at: Date.now(), dnote: note })]);
+    delete un.issue;
+    if (s.status === 'ATANDI' && live(s).every(x => x.scanned)) { s.status = 'HAZIR'; s.times.prepDone = Date.now(); log(s, u.name, 'Tüm ürünler hazırlık alanında doğrulandı.', 'ok'); }
+    if (s.status === 'YUKLENIYOR' && s.step >= s.plan.seq.length) log(s, u.name, 'Tüm yükler plana uygun yerleştirildi.', 'ok');
+    return ok(b.decision === 'remove' ? `${un.code} araçtan çıkarıldı.` : `${un.code} için devam kararı verildi.`);
+  } },
+  // Ofis: yükleme başlamadan araç bilgilerini düzenle
+  edit: { roles: ['ofis'], fn(s, u, b) {
+    if (!['ATANDI', 'HAZIR'].includes(s.status)) return err('Yükleme başladıktan sonra araç bilgileri değiştirilemez. Önce yüklemeyi geri alın.');
+    const plate = norm(b.plate), seal = norm(b.seal), vtype = b.vtype, tare = +b.tare || (VT[vtype] && VT[vtype].tare);
+    const ld = db.users.find(x => x.id === b.loaderId && x.role === 'yuklemeci' && x.active);
+    const e = [];
+    if (!plate) e.push('Plaka girin.'); if (!seal) e.push('Mühür numarası girin.'); if (!VT[vtype]) e.push('Araç tipi geçersiz.'); if (!ld) e.push('Geçerli bir yüklemeci seçin.');
+    if (db.shipments.some(x => x !== s && x.plate === plate && x.status !== 'SEVK')) e.push('Bu plakanın tamamlanmamış başka bir görevi var.');
+    if (db.shipments.some(x => x !== s && x.seal === seal)) e.push('Bu mühür numarası başka bir araçta kullanılmış.');
+    if (!e.length) { const p = E.makePlan(s.units, db.products, vtype); if (p.unplaced || p.overweight) e.push('Araç kapasitesi yetersiz: ' + p.warnings.join(' ')); }
+    if (e.length) return err(e.join(' '));
+    const ch = [];
+    if (plate !== s.plate) ch.push(`plaka ${s.plate} → ${plate}`);
+    if (vtype !== s.vtype) ch.push(`araç ${VT[s.vtype].name} → ${VT[vtype].name}`);
+    if (ld.id !== s.loaderId) ch.push(`yüklemeci ${s.loader} → ${ld.name}`);
+    if (seal !== s.seal) ch.push('mühür numarası değişti');
+    if (tare !== s.tare) ch.push(`dara ${fmt(s.tare)} → ${fmt(tare)} kg`);
+    if (!ch.length) return warn('Değişiklik yok.');
+    Object.assign(s, { plate, vtype, loaderId: ld.id, loader: ld.name, seal, tare });
+    log(s, u.name, `Araç bilgileri düzenlendi: ${ch.join(', ')}.`, 'warn');
+    return ok('Araç bilgileri güncellendi.');
+  } },
+  // Ofis: bir siparişi araçtan tamamen çıkar (yükleme başlamadan)
+  dropOrder: { roles: ['ofis'], fn(s, u, b) {
+    if (!['ATANDI', 'HAZIR'].includes(s.status)) return err('Yükleme başladıktan sonra sipariş çıkarılamaz.');
+    const no = norm(b.no);
+    if (!s.orders.some(o => o.no === no)) return err('Sipariş bu araçta değil.');
+    if (s.orders.length <= 1) return err('Aracın tek siparişi çıkarılamaz. Görev gereksizse kaydı silin.');
+    const n = s.units.filter(x => x.order === no).length;
+    s.orders = s.orders.filter(o => o.no !== no); s.units = s.units.filter(x => x.order !== no);
+    log(s, u.name, `Sipariş araçtan çıkarıldı: ${no} (${n} birim).`, 'warn');
+    if (s.status === 'ATANDI' && live(s).every(x => x.scanned) && s.units.some(x => x.scanned)) { s.status = 'HAZIR'; s.times.prepDone = Date.now(); }
+    return ok(`${no} araçtan çıkarıldı.`);
+  } },
+  // Ofis: yüklemeyi geri al (araç değişikliği vb.). Fotoğraflar silinmez, geçersiz olarak arşivlenir.
+  reset: { roles: ['ofis'], fn(s, u, b) {
+    if (s.status !== 'YUKLENIYOR') return err('Yalnızca yüklemesi süren araçta geri alma yapılabilir.');
+    const reason = String(b.reason || '').trim().slice(0, 300);
+    if (!reason) return err('Geri alma gerekçesini yazın.');
+    const t = Date.now(), n = s.units.filter(x => x.loaded).length;
+    s.photosVoid = (s.photosVoid || []).concat(s.photos.map(p => Object.assign({}, p, { voidAt: t, voidReason: reason })));
+    s.photos = []; s.units.forEach(x => { x.loaded = null; }); s.plan = null; s.step = 0; delete s.times.loadStart;
+    s.status = 'HAZIR';
+    log(s, u.name, `YÜKLEME GERİ ALINDI: ${reason} (${n} yerleştirilmiş birim boşaltılacak; fotoğraflar arşivlendi).`, 'err');
+    return ok('Yükleme geri alındı. Araç bilgilerini düzenleyip yüklemeyi yeniden başlatabilirsiniz.');
   } }
 };
 

@@ -64,6 +64,19 @@ Ardından Ofis Paneli → *Personel ve Erişim* bölümünden gerçek yüklemeci
 6. **Mühür** numarası okutulur, fotoğrafı çekilir → araç **Sevke Hazır**.
 7. Ofis tüm adımları canlı izler; **Raporlar** sayfasında süreler, hatalar, doluluk ve personel performansı yer alır.
 
+## Sahada sorun çıktığında (istisnalar)
+
+| Durum | Kim | Ne olur |
+|---|---|---|
+| Palet **hasarlı** / **eksik** / diğer | Yüklemeci (hazırlıkta) veya forkliftçi (yüklemede) **⚠ Sorun bildir** | Not ve isteğe bağlı fotoğrafla kaydedilir. Ofise anlık bildirim ve sesli uyarı gider. Karar verilene kadar o palet okutulamaz/yüklenemez, yükleme başlatılamaz. |
+| Ofis kararı: **Araçtan çıkar** | Ofis (Detay → Sorunlar) | Palet bu araçla gitmez; plandan düşer, kantar beklentisi buna göre hesaplanır, okutulursa "çıkarıldı" hatası verir. |
+| Ofis kararı: **Sorun giderildi · devam** | Ofis | Yenisi kondu / bulundu. Yükleme öncesindeyse palet yeniden okutulur. |
+| Araç / plaka / yüklemeci / mühür değişti | Ofis (Detay → Araç bilgilerini düzenle) | Yükleme başlamadan değiştirilebilir; kapasite yeniden kontrol edilir. |
+| Sipariş bu araçtan çıkacak | Ofis (Detay → Siparişi araçtan çıkar) | Yükleme başlamadan, siparişin tüm birimleri çıkarılır. |
+| Yükleme sırasında araç arızalandı / değişti | Ofis (Detay → Yüklemeyi geri al) | Gerekçe zorunlu. Yerleştirmeler sıfırlanır, fotoğraflar silinmez "GEÇERSİZ" olarak arşivlenir; araç bilgileri düzenlenip yükleme yeniden başlatılır. |
+
+Her sorun, karar ve değişiklik kim/ne zaman bilgisiyle olay kaydına yazılır.
+
 ## Excel / CSV içe aktarma
 
 Ofis Paneli'nde iki içe aktarma vardır. Her ikisinin yanında **Şablon** düğmesi örnek dosyayı indirir.
