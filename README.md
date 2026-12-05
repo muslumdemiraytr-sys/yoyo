@@ -62,6 +62,16 @@ Ana sayfada hareketli öğeler vardır: döngüyle değişen başlık, kendi ken
 
 Giriş sonrası panellerde de hareket vardır; ekran her canlı güncellemede yeniden çizildiği için yalnızca bir şey değiştiğinde oynar: sekmeye girince kartlar sırayla belirir ve gösterge sayıları sayarak gelir, ilerleme çubukları eski değerden yeni değere kayar, durumu değişen araç satırı kısa süre parlar, hata mesajı sallanır / onay mesajı belirir, forklift ekranında sıradaki yük kayarak gelir, araç "Sevke Hazır" olunca kısa bir onay kutlaması gösterilir. Canlı bağlantı noktası ve o anki adım hafifçe nabız atar. "Hareketi azalt" açıksa bunlar da kapanır.
 
+### İkonlar ve illüstrasyonlar
+
+Arayüzde emoji kullanılmaz; tüm simgeler tek bir SVG ikon setinden gelir. Set 24 px ızgarada çizilir: 2 px yuvarlak kontur, dolgu yok ve renk `currentColor`. Mesaj başındaki ✓ ⚠ ⏳ gibi simgeler, sunucudan gelse bile ekranda aynı setin ikonuna çevrilir. Set `public/img/ikonlar/` klasöründedir: `sprite.svg` ve her ikonun ayrı dosyası. Kaynağı `tools/ikon_build.py`; yeni ikon orada tanımlanır ve şu komutla sprite, ayrı dosyalar ve `public/img/onizleme.html` önizlemesi yeniden üretilir:
+
+```
+python3 tools/ikon_build.py
+```
+
+Boş ve bekleme durumu illüstrasyonları `public/img/illustrasyonlar/` klasöründedir: boş araç listesi, yükleme tamam, sorun bekliyor, veri yok ve bağlantı yok. Hepsi aynı çizgi dilindedir: 3 px çizgi, açık turkuaz zemin lekesi, turkuaz vurgu ve tek bir mercan dikkat noktası. Sayfaya satır içi eklendikleri için açık ve koyu temaya kendiliğinden uyarlar.
+
 ## Akış
 
 1. **Ofis** aracı, plakayı, yüklemeciyi, mühür numarasını ve siparişleri atar; isterse sürücü, rampa randevusu, belge ve yük koşullarını da girer. Barkod etiketlerini yazdırır.
