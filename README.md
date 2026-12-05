@@ -1,5 +1,7 @@
 # YOYO – Yükleme ve Operasyon Yönetim Platformu
 
+**Canlı demo:** https://yoyo-fatn.onrender.com · `main` dalına yapılan her commit Render'da otomatik yayınlanır.
+
 Ofis, yüklemeci ve forklift operatörünü aynı canlı sistemde buluşturan web uygulaması.
 Depodaki bir bilgisayarda çalışır; telefonlar, tabletler ve el terminalleri aynı Wi-Fi üzerinden tarayıcıyla bağlanır. Uygulama mağazası gerekmez.
 
