@@ -60,6 +60,8 @@ Giriş ekranının altında YOYO'nun ne olduğunu ve nasıl kullanıldığını 
 
 Ana sayfada hareketli öğeler vardır: döngüyle değişen başlık, kendi kendine oynayan yükleme demosu (barkod doğrulama → plana göre yerleştirme → kantar → mühür → sevke hazır), kayan yetenek şeridi ve kaydırınca beliren bölümler. Demo yalnızca ekranda görünürken oynar; cihazda "hareketi azalt" ayarı açıksa animasyonlar kapanır ve içerik sabit gösterilir.
 
+Giriş sonrası panellerde de hareket vardır; ekran her canlı güncellemede yeniden çizildiği için yalnızca bir şey değiştiğinde oynar: sekmeye girince kartlar sırayla belirir ve gösterge sayıları sayarak gelir, ilerleme çubukları eski değerden yeni değere kayar, durumu değişen araç satırı kısa süre parlar, hata mesajı sallanır / onay mesajı belirir, forklift ekranında sıradaki yük kayarak gelir, araç "Sevke Hazır" olunca kısa bir onay kutlaması gösterilir. Canlı bağlantı noktası ve o anki adım hafifçe nabız atar. "Hareketi azalt" açıksa bunlar da kapanır.
+
 ## Akış
 
 1. **Ofis** aracı, plakayı, yüklemeciyi, mühür numarasını ve siparişleri atar; isterse sürücü, rampa randevusu, belge ve yük koşullarını da girer. Barkod etiketlerini yazdırır.
