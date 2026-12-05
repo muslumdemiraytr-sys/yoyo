@@ -31,7 +31,8 @@ const checkPin = (pin, h) => {
   catch (e) { return false; }
 };
 const uid = p => p + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
-const { norm, fmt, pct, VT, PHOTO_STAGES, TOL } = E;
+const { norm, fmt, pct, VT, PHOTO_STAGES, TOL, isSSCC, scanKey, gs1Check } = E;
+const DEFAULT_SETTINGS = { gs1Prefix: '', gs1Ext: '0', ssccNext: 1 };
 
 /* ---------- veri ---------- */
 function seed() {
@@ -60,14 +61,35 @@ function seed() {
     orders: [{ no: 'SIP-1003', customer: 'Karadeniz Toptan', lines: [{ pid: 'P4', qty: 6 }, { pid: 'P6', qty: 4 }] }] }, 'Sistem'));
   return d;
 }
+/* ---------- GS1 / SSCC ----------
+   Firma öneki tanımlıysa her birime yeni bir SSCC verilir (dosyadan gelen SSCC varsa o kullanılır).
+   Seri sayacı hiç geri sayılmaz; böylece aynı SSCC iki kez üretilmez. */
+function allocSSCC(d) {
+  const g = d.settings;
+  if (!g || !g.gs1Prefix) return null;
+  const len = 16 - g.gs1Prefix.length, used = new Set(d.shipments.flatMap(s => s.units.map(u => u.sscc)).filter(Boolean));
+  for (;;) {
+    const serial = String(g.ssccNext++);
+    if (serial.length > len) throw new Error('SSCC seri numaraları bu firma önekiyle tükendi. GS1 ayarlarını kontrol edin.');
+    const d17 = g.gs1Ext + g.gs1Prefix + serial.padStart(len, '0'), c = d17 + gs1Check(d17);
+    if (!used.has(c)) return c;
+  }
+}
+const unitBy = (s, key) => s.units.find(u => u.code === key || (u.sscc && u.sscc === key));
+const unitName = u => u.sscc ? `${u.code} (SSCC ${u.sscc})` : u.code;
+
 function newShipment(d, x, actor) {
   const units = [];
-  x.orders.forEach(o => { let n = 1; o.lines.forEach(l => { for (let i = 0; i < l.qty; i++) units.push({ code: `${norm(o.no)}-${String(n++).padStart(3, '0')}`, pid: l.pid, order: norm(o.no), scanned: null, loaded: null }); }); });
+  x.orders.forEach(o => { let n = 1; o.lines.forEach(l => { for (let i = 0; i < l.qty; i++) {
+    const sscc = Array.isArray(l.ssccs) && l.ssccs[i] ? scanKey(l.ssccs[i]) : allocSSCC(d);
+    units.push(Object.assign({ code: `${norm(o.no)}-${String(n++).padStart(3, '0')}`, pid: l.pid, order: norm(o.no), scanned: null, loaded: null }, sscc ? { sscc } : {}));
+  } }); });
   const loader = d.users.find(u => u.id === x.loaderId);
   const s = {
     id: uid('S'), plate: norm(x.plate), vtype: x.vtype, loaderId: x.loaderId, loader: loader ? loader.name : '?', seal: norm(x.seal),
     tare: +x.tare || VT[x.vtype].tare,
     orders: x.orders.map(o => ({ no: norm(o.no), customer: String(o.customer || '').trim(), lines: o.lines.map(l => ({ pid: l.pid, qty: +l.qty })) })),
+    gs1: units.some(u => u.sscc),
     units, status: 'ATANDI', plan: null, step: 0, photos: [], weigh: null, sealCheck: null, errors: 0, log: [], times: { created: Date.now() }
   };
   s.log.push({ t: Date.now(), who: actor, msg: `Araç atandı: ${s.plate} → ${s.loader}, ${units.length} birim.`, type: 'info' });
@@ -155,7 +177,8 @@ function view(u) {
   else if (u.role === 'forklift') sh = sh.filter(s => s.status === 'YUKLENIYOR');
   // Mühür numarası sahada fiziksel mühürden okunmalı: ofis dışındakilere gösterilmez
   if (u.role !== 'ofis') sh = sh.map(s => Object.assign({}, s, { seal: s.status === 'SEVK' ? s.seal : null }));
-  return { me: pubUser(u), products: db.products, users: db.users.map(pubUser), shipments: sh, version, demo: DEMO };
+  return { me: pubUser(u), products: db.products, users: db.users.map(pubUser), shipments: sh, version, demo: DEMO,
+    gs1: u.role === 'ofis' ? { prefix: db.settings.gs1Prefix, ext: db.settings.gs1Ext, next: db.settings.ssccNext } : undefined };
 }
 
 /* ---------- ofis doğrulaması ---------- */
@@ -174,6 +197,20 @@ function validateNew(d) {
     const used = new Set(db.shipments.flatMap(s => s.orders.map(o => o.no)));
     nos.filter(n => used.has(n)).forEach(n => e.push(`${n} başka bir araca zaten atanmış.`));
     if (d.orders.some(o => !Array.isArray(o.lines) || !o.lines.length || o.lines.some(l => !(+l.qty >= 1 && +l.qty <= 500) || !db.products.some(p => p.id === l.pid)))) e.push('Ürün satırları ve adetler (1–500) geçerli olmalı.');
+    else {
+      const usedS = new Set(db.shipments.flatMap(s => s.units.map(u => u.sscc)).filter(Boolean)), seen = new Set();
+      d.orders.forEach(o => o.lines.forEach(l => {
+        if (l.ssccs == null) return;
+        if (!Array.isArray(l.ssccs) || l.ssccs.length !== +l.qty) return e.push(`${norm(o.no)}: SSCC sayısı adetle aynı olmalı.`);
+        l.ssccs.forEach(raw => {
+          const c = scanKey(raw);
+          if (!isSSCC(c)) e.push(`${norm(o.no)}: ${raw} geçerli bir SSCC değil (18 hane ve doğru kontrol hanesi olmalı).`);
+          else if (seen.has(c)) e.push(`${c} SSCC numarası tekrar ediyor.`);
+          else if (usedS.has(c)) e.push(`${c} SSCC numarası başka bir araçta kayıtlı.`);
+          seen.add(c);
+        });
+      }));
+    }
   }
   if (db.shipments.some(s => s.plate === norm(d.plate) && s.status !== 'SEVK')) e.push('Bu plakanın tamamlanmamış bir görevi var.');
   if (db.shipments.some(s => s.seal === norm(d.seal))) e.push('Bu mühür numarası daha önce kullanılmış.');
@@ -212,23 +249,23 @@ function importProducts(rows) {
 const ACTIONS = {
   scan: { roles: ['yuklemeci'], fn(s, u, b) {
     if (s.status !== 'ATANDI') return warn('Bu araçta barkod doğrulama aşaması tamamlandı.');
-    const code = norm(b.code); if (!code) return err('Barkod boş.');
-    const un = s.units.find(x => x.code === code);
+    const code = scanKey(b.code); if (!code) return err('Barkod boş.');
+    const un = unitBy(s, code);
     if (!un) {
-      const other = db.shipments.find(x => x !== s && x.units.some(y => y.code === code));
+      const other = db.shipments.find(x => x !== s && unitBy(x, code));
       s.errors++;
       const m = other ? `HATA: ${code} başka araca ait (${other.plate}). Bu araca yüklenmemeli!` : `HATA: ${code} bu aracın siparişlerinde yok.`;
       log(s, u.name, m, 'err'); return err(m);
     }
-    if (un.scanned) return warn(`${code} zaten okutuldu.`);
+    if (un.scanned) return warn(`${un.code} zaten okutuldu.`);
     un.scanned = Date.now(); s.times.prepStart = s.times.prepStart || Date.now();
-    log(s, u.name, `Barkod doğrulandı: ${code}`, 'ok');
+    log(s, u.name, `Barkod doğrulandı: ${unitName(un)}`, 'ok');
     if (s.units.every(x => x.scanned)) {
       s.status = 'HAZIR'; s.times.prepDone = Date.now();
       log(s, u.name, 'Tüm ürünler hazırlık alanında doğrulandı.', 'ok');
       return ok('Tüm ürünler doğrulandı. “Yükler Burada” onayını verebilirsiniz.');
     }
-    return ok(`✓ ${code} · ${P(un.pid).name}`);
+    return ok(`✓ ${un.code} · ${P(un.pid).name}`);
   } },
   start: { roles: ['yuklemeci'], fn(s, u) {
     if (s.status !== 'HAZIR') return err('Tüm ürünler doğrulanmadan yükleme başlatılamaz.');
@@ -242,16 +279,15 @@ const ACTIONS = {
     if (s.status !== 'YUKLENIYOR') return err('Araç yükleme aşamasında değil.');
     if (E.pendingPhoto(s)) return err('Önce istenen fotoğrafı ekleyin.');
     const cur = s.plan.seq[s.step]; if (!cur) return warn('Tüm yükler zaten yerleştirildi.');
-    const code = norm(b.code);
-    if (code === cur.code) {
-      s.units.find(x => x.code === code).loaded = Date.now(); s.step++;
-      log(s, u.name, `Yerleştirildi: ${code} → sıra ${cur.row}, ${cur.side}, kat ${cur.layer}`, 'ok');
+    const code = scanKey(b.code), un = unitBy(s, code);
+    if (un && un.code === cur.code) {
+      un.loaded = Date.now(); s.step++;
+      log(s, u.name, `Yerleştirildi: ${unitName(un)} → sıra ${cur.row}, ${cur.side}, kat ${cur.layer}`, 'ok');
       if (s.step >= s.plan.seq.length) log(s, u.name, 'Tüm yükler plana uygun yerleştirildi.', 'ok');
-      return ok(`✓ ${code} yerleştirildi`);
+      return ok(`✓ ${un.code} yerleştirildi`);
     }
     s.errors++;
-    const un = s.units.find(x => x.code === code);
-    const m = !un ? `HATA: ${code} bu araca ait değil!` : un.loaded ? `${code} zaten yüklendi.` : `SIRA DIŞI: önce ${cur.code} yüklenmeli.`;
+    const m = !un ? `HATA: ${code} bu araca ait değil!` : un.loaded ? `${un.code} zaten yüklendi.` : `SIRA DIŞI: önce ${cur.code} yüklenmeli.`;
     log(s, u.name, m + ` (okutulan: ${code})`, 'err'); return err(m);
   } },
   photo: { roles: ['forklift', 'yuklemeci'], async fn(s, u, b) {
@@ -367,6 +403,14 @@ async function api(req, res, url) {
     await store.deletePhotos(s.id);
     return send(res, 200, { ok: true });
   }
+  if (p === '/api/settings/gs1' && m === 'POST') {
+    const b = await body(req, 10000);
+    const prefix = String(b.prefix || '').replace(/\s/g, ''), ext = String(b.ext ?? '0');
+    if (prefix && !/^\d{7,10}$/.test(prefix)) return send(res, 200, { errors: ['GS1 firma öneki 7–10 haneli rakam olmalı.'] });
+    if (!/^\d$/.test(ext)) return send(res, 200, { errors: ['Uzantı hanesi 0–9 arası tek rakam olmalı.'] });
+    db.settings.gs1Prefix = prefix; db.settings.gs1Ext = ext; await changed();
+    return send(res, 200, { ok: true });
+  }
   if (p === '/api/products/import' && m === 'POST') {
     const b = await body(req);
     const rows = Array.isArray(b.rows) ? b.rows : [];
@@ -464,6 +508,7 @@ async function main() {
   await store.init();
   db = await store.load();
   if (!db) { db = seed(); await store.save(db); }
+  db.settings = Object.assign({}, DEFAULT_SETTINGS, db.settings);
   // YOYO_ADMIN_PIN tanımlıysa ofis yöneticisi PIN'i her açılışta bu değere eşitlenir
   if (ENV_PIN) { const a = db.users.find(u => u.id === 'U1'); if (a && !checkPin(ENV_PIN, a.pin)) { a.pin = hashPin(ENV_PIN); a.active = true; await store.save(db); } }
   if (!SEED_DEMO) await purgeDemo();

@@ -74,13 +74,23 @@ Ofis Paneli'nde iki içe aktarma vardır. Her ikisinin yanında **Şablon** dü�
 - Dosyada tek bir hatalı satır varsa **hiçbir satır uygulanmaz**; hatalar satır numarasıyla listelenir.
 
 **Siparişler** (*Yeni Araç Ataması → Excel/CSV'den sipariş al*)
-- Sütunlar: `Sipariş No`, `Müşteri`, `Stok Kodu` veya `Ürün Adı`, `Adet`. Aynı siparişin birden çok satırı tek siparişte birleşir.
+- Sütunlar: `Sipariş No`, `Müşteri`, `Stok Kodu` veya `Ürün Adı`, `Adet`, isteğe bağlı `SSCC`. Aynı siparişin birden çok satırı tek siparişte birleşir.
 - Siparişler forma aktarılır; plaka, yüklemeci ve mühürü girip **Aracı ata** ile kaydedersiniz.
 - Bilinmeyen ürün, hatalı adet ya da başka araca atanmış sipariş varsa aktarım yapılmaz.
 
 Desteklenen dosyalar: `.xlsx`, `.xls`, `.csv` (noktalı virgül, virgül veya sekme ayraçlı; Türkçe Excel'in CSV kodlaması dahil).
 Başlık adları esnektir: "Stok Kodu", "ÜRÜN KODU", "Malzeme Kodu" aynı sütun sayılır; başlık satırının üstünde başlık/tarih satırı olabilir. Ondalık virgül (`450,5`) desteklenir.
 Excel dosyaları için okuyucu ilk kullanımda internetten yüklenir; internet yoksa dosyayı CSV olarak kaydedin.
+
+## GS1 / SSCC palet etiketleri
+
+Ofis Paneli → **GS1 · SSCC Palet Etiketleri** bölümüne GS1 firma önekinizi (GS1 Türkiye üyeliğiyle verilir, 7–10 hane) girin.
+
+- Bundan sonra atanan her palete **SSCC** (18 hane: uzantı hanesi + firma öneki + seri + kontrol hanesi) verilir; etiketler **GS1-128** olarak basılır ve insan okunur satırda `(00) …` yazar.
+- Seri sayacı hiç geri gitmez; aynı SSCC iki kez üretilmez.
+- Depo yönetim sisteminiz palet etiketlerini zaten bastıysa, sipariş dosyasına **SSCC** sütunu ekleyin (her palet ayrı satır, adet 1). Bu numaralar kontrol hanesiyle doğrulanır, tekrar ve başka araçta kullanım engellenir.
+- Okutma: GS1-128 (`]C1`, `(00)`, ardından gelen başka AI'lar ve GS ayıracı dahil), çıplak 18 hane veya iç kod (`SIP-1001-001`) kabul edilir. Başka araca ait SSCC ve sıra dışı yük reddedilir; olay kaydında SSCC yazar.
+- Önek girilmezse sistem iç barkodlarla (Code 128) çalışır. Önek kaydedilmeden önce atanmış araçların etiketleri değişmez.
 
 ## Barkod okuma
 
