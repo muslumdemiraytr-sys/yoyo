@@ -16,13 +16,13 @@ import json, re, sys, html
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = ['public/app.js', 'public/import.js', 'public/engine.js', 'server.js']
+FILES = ['public/app.js', 'public/dagitim.js', 'public/import.js', 'public/engine.js', 'server.js']
 TR = re.compile(r'[çğıöşüÇĞİÖŞÜ]')
 WORD = re.compile(r'[A-Za-zçğıöşüÇĞİÖŞÜ]{2,}')
 HTML_FUNCS = ('ic(', 'ill(', 'badge(', 'tags(', 'bar(', 'stepper(', 'planSVG(', 'planSummary(', 'flashHTML(', 'issueBanner(',
               'issuePanel(', 'officeTools(', 'photoTile', 'photoPicker(', 'photoPrompt(', 'scanForm(', 'kvList(', 'infoSections(',
               'orderDetails(', 'orderChecks(', 'orderField(', 'fieldInfo(', 'infoInput(', 'offlineBanner(', 'pageHead(', 'gs1Card(',
-              'productRows(', 'errBox(', 'row(', 'loaderFlow(', 'lab', 'groups', 'ls', 'opts', 'body', 'main', 'th(', 'td(')
+              'productRows(', 'errBox(', 'prioTag(', 'routeTable(', 'pickupRow', 'nextStop(', 'loadCard(', 'dispatchPanel(', 'routeSettingsCard(', 'labelCard(', 'win(', 'row(', 'loaderFlow(', 'lab', 'groups', 'ls', 'opts', 'body', 'main', 'th(', 'td(')
 TEXT_FUNCS = ('esc(', 'fmt(', 'pct(', 'fdt(', 'norm(', 'mins(', 'String(', 'Math.', 'Number(', 'ssccText(', 'xPct(')
 
 

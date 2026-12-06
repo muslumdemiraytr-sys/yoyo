@@ -118,6 +118,27 @@ ICONS = {
     'grafik': ('Rapor grafiği', [
         '<path d="M3 3v16a2 2 0 0 0 2 2h16"/>',
         '<path d="M8 17v-4M12.5 17V8M17 17v-6.5"/>']),
+    # --- dağıtım (V2) ---
+    'rota': ('Rota', [  # iki durak arasında kıvrımlı yol
+        '<circle cx="6" cy="19" r="2.5"/>',
+        '<path d="M8.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.5"/>',
+        '<path d="M18 2.5 20.5 5 18 7.5"/>']),
+    'konum': ('Konum', [
+        '<path d="M20 10c0 5-8 12-8 12s-8-7-8-12a8 8 0 0 1 16 0z"/>',
+        '<circle cx="12" cy="10" r="3"/>']),
+    'alim': ('Yük alımı', [  # kutu + yukarı ok: araca alınan yük
+        '<path d="M3.5 11.5v8a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5v-8"/>',
+        '<path d="M2.5 11.5h19"/>',
+        '<path d="M12 8V2.5M9 5.5l3-3 3 3"/>']),
+    'yazici': ('Etiket yazıcısı', [
+        '<path d="M6 9V3h12v6"/>',
+        '<rect x="2.5" y="9" width="19" height="8" rx="1.5"/>',
+        '<path d="M6 14h12v7H6z"/>',
+        '<path d="M17.5 12h.01"/>']),
+    'sofor': ('Şoför', [  # direksiyon
+        '<circle cx="12" cy="12" r="9.5"/>',
+        '<circle cx="12" cy="12" r="2.5"/>',
+        '<path d="M2.7 10.5 9.6 12M21.3 10.5 14.4 12M12 14.5v7"/>']),
     # --- arayüz imleri (mesaj önekleri) ---
     'tamam': ('Tamam', ['<path d="M20 6 9 17l-5-5"/>']),
     'uyari': ('Uyarı', [
