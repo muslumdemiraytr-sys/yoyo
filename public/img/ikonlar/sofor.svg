@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="yi-sofor-t">
+  <title id="yi-sofor-t">Şoför</title>
+  <circle cx="12" cy="12" r="9.5"/>
+  <circle cx="12" cy="12" r="2.5"/>
+  <path d="M2.7 10.5 9.6 12M21.3 10.5 14.4 12M12 14.5v7"/>
+</svg>

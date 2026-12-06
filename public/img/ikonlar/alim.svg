@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="yi-alim-t">
+  <title id="yi-alim-t">Yük alımı</title>
+  <path d="M3.5 11.5v8a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5v-8"/>
+  <path d="M2.5 11.5h19"/>
+  <path d="M12 8V2.5M9 5.5l3-3 3 3"/>
+</svg>
