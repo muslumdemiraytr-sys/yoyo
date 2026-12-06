@@ -885,6 +885,21 @@ async function api(req, res, url) {
     }
     await changed(); return send(res, 200, { ok: true });
   }
+  mm = /^\/api\/pickups\/([\w-]+)$/.exec(p);
+  if (mm && m === 'DELETE') {
+    const pk = db.pickups.find(x => x.id === mm[1]); if (!pk) return send(res, 404, { error: 'Alım talebi bulunamadı.' });
+    if (!(u.role === 'ofis' || (u.role === 'mt' && pk.mtId === u.id))) return send(res, 403, { error: 'Bu işlem için yetkiniz yok.' });
+    const okSt = u.role === 'ofis' ? ['BEKLIYOR', 'IPTAL', 'KAPANDI'].concat(pk.mtId ? [] : ['TESLIM']) : ['BEKLIYOR', 'IPTAL'];
+    if (!okSt.includes(pk.status)) return send(res, 200, { errors: [
+      pk.status === 'ATANDI' ? `${pk.no} bir araca atanmış: önce araçtan çıkarın ya da iptal edin.`
+      : pk.status === 'ALINDI' ? `${pk.no} şu an araçta; teslim edilmeden silinemez.`
+      : ['TESLIM', 'TAMAMLANDI'].includes(pk.status) && pk.mtId ? `${pk.no} evrak sürecinde; önce evrak kontrolüyle kapatın.`
+      : `${pk.no} bu durumda silinemez.`] });
+    db.pickups = db.pickups.filter(x => x !== pk);
+    await changed();
+    await store.deletePhotos(pk.id); // teslim evrakı fotoğrafları
+    return send(res, 200, { ok: true });
+  }
   // adresten konum: ofis ve MT iş formunda kullanır
   if (p === '/api/geocode' && m === 'GET') return ['ofis', 'mt'].includes(u.role) ? geocode(res, url) : send(res, 403, { error: 'Bu işlem için yetkiniz yok.' });
 
@@ -911,6 +926,8 @@ async function api(req, res, url) {
   mm = /^\/api\/shipments\/([\w-]+)$/.exec(p);
   if (mm && m === 'DELETE') {
     const s = db.shipments.find(x => x.id === mm[1]); if (!s) return send(res, 404, { error: 'Bulunamadı' });
+    const hold = db.pickups.filter(x => x.shipId === s.id && (x.status === 'ALINDI' || (x.mtId && x.status === 'TESLIM')));
+    if (hold.length) return send(res, 200, { errors: [`${s.plate} silinemez: ${hold.map(x => x.no).join(', ')} için teslim ya da evrak adımı tamamlanmadı.`] });
     db.shipments = db.shipments.filter(x => x !== s);
     db.pickups.filter(x => x.shipId === s.id && x.status === 'ATANDI').forEach(x => { x.status = 'BEKLIYOR'; x.shipId = null; x.reason = `${s.plate} kaydı silindi; yeni araç bekleniyor.`; x.log.push({ t: Date.now(), who: u.name, msg: x.reason }); });
     await changed();
@@ -976,6 +993,15 @@ async function api(req, res, url) {
     await changed();
     return send(res, 200, { ok: true, warnings: v.warnings });
   }
+  mm = /^\/api\/products\/(P\d+)$/.exec(p);
+  if (mm && m === 'DELETE') {
+    const ex = db.products.find(x => x.id === mm[1]); if (!ex) return send(res, 404, { error: 'Ürün bulunamadı.' });
+    // araç kayıtları (plan, etiket, rapor) ürün kartına bağlıdır: kullanılmış ürün silinmez, pasif yapılır
+    const used = db.shipments.filter(s => s.units.some(x => x.pid === ex.id));
+    if (used.length) return send(res, 200, { errors: [`${ex.name}: ${used.length} araç kaydında kullanılıyor, silinemez. Yeni siparişlerde görünmemesi için ürün kartında “Pasif” işaretleyin.`] });
+    db.products = db.products.filter(x => x !== ex);
+    await changed(); return send(res, 200, { ok: true });
+  }
   if (p === '/api/users' && m === 'POST') {
     const b = await body(req);
     const n = String(b.name || '').trim();
@@ -993,6 +1019,22 @@ async function api(req, res, url) {
       t.active = !!b.active;
       if (!t.active) { for (const [k, v] of sessions) if (v.uid === t.id) sessions.delete(k); await store.deleteSessionsOf(t.id); }
     }
+    await changed(); return send(res, 200, { ok: true });
+  }
+  if (mm && m === 'DELETE') {
+    const t = db.users.find(x => x.id === mm[1]); if (!t) return send(res, 404, { error: 'Bulunamadı' });
+    if (t.id === u.id) return send(res, 200, { errors: ['Kendi hesabınızı silemezsiniz.'] });
+    // aktif görevi olan personel silinmez; geçmiş kayıtlarda ad olarak kalır
+    const busy = [
+      ...db.shipments.filter(s => s.loaderId === t.id && !isDone(s) && s.status !== 'BOS').map(s => `${s.plate} (yüklemeci)`),
+      ...db.shipments.filter(s => s.driverUserId === t.id && s.status !== 'BOS').map(s => `${s.plate} (şoför)`),
+      ...db.pickups.filter(x => x.mtId && x.status === 'TESLIM' && (db.shipments.find(s => s.id === x.shipId) || {}).driverUserId === t.id).map(x => `${x.no} (evrak bekliyor)`)
+    ];
+    if (busy.length) return send(res, 200, { errors: [`${t.name} silinemez; aktif görevi var: ${[...new Set(busy)].join(', ')}. Önce görevi başka personele aktarın ya da tamamlayın.`] });
+    db.users = db.users.filter(x => x !== t);
+    for (const [k, v] of sessions) if (v.uid === t.id) sessions.delete(k);
+    await store.deleteSessionsOf(t.id);
+    for (const k of [...fails.keys()]) if (k === 'u:' + t.id || k.startsWith('d:' + t.id + ':')) fails.delete(k);
     await changed(); return send(res, 200, { ok: true });
   }
   if (p === '/api/export' && m === 'GET') {
