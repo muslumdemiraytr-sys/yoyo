@@ -230,7 +230,7 @@ function pickupRow(p) {
     <td>${p.qty} × ${esc(pkKindName(p))} · ${fmt(p.l)}×${fmt(p.w)}×${fmt(p.h)} cm<br><small>${fmt(ld.kg)} kg${pkTags(p)}</small></td>
     <td>${pkBadge(p)}</td>
     <td>${s ? `<b>${esc(s.plate)}</b>${drvName(s) ? '<br><small>' + esc(drvName(s)) + '</small>' : ''}` : sug}</td>
-    <td><div class="row" style="flex-wrap:nowrap">${p.status === 'BEKLIYOR' ? `<button class="btn sm" onclick="pickupSuggest(${J(p.id)})">Araç seç</button>` : ''}${p.status === 'ATANDI' ? `<button class="btn sm" onclick="pickupOp(${J(p.id)},'unassign')">Araçtan çıkar</button>` : ''}${['BEKLIYOR', 'ATANDI'].includes(p.status) ? `<button class="btn sm ghost" onclick="pickupCancel(${J(p.id)})">İptal</button>` : ''}${p.mtId && ['TESLIM', 'TAMAMLANDI', 'KAPANDI'].includes(p.status) ? `<button class="btn sm${p.status === 'TAMAMLANDI' ? ' cta' : ''}" onclick="docModal(${J(p.id)})">${ic('rapor-pdf')}Evrak</button>` : ''}</div></td></tr>`;
+    <td><div class="row" style="flex-wrap:nowrap">${p.status === 'BEKLIYOR' ? `<button class="btn sm" onclick="pickupSuggest(${J(p.id)})">Araç seç</button>` : ''}${p.status === 'ATANDI' ? `<button class="btn sm" onclick="pickupOp(${J(p.id)},'unassign')">Araçtan çıkar</button>` : ''}${['BEKLIYOR', 'ATANDI'].includes(p.status) ? `<button class="btn sm ghost" onclick="pickupCancel(${J(p.id)})">İptal</button>` : ''}${p.mtId && ['TESLIM', 'TAMAMLANDI', 'KAPANDI'].includes(p.status) ? `<button class="btn sm${p.status === 'TAMAMLANDI' ? ' cta' : ''}" onclick="docModal(${J(p.id)})">${ic('rapor-pdf')}Evrak</button>` : ''}${pkDeletable(p) ? `<button class="btn sm ghost" onclick="pickupDelete(${J(p.id)})">Sil</button>` : ''}</div></td></tr>`;
 }
 /* =================== MÜŞTERİ TEMSİLCİSİ EKRANI =================== */
 const MT_F = { acik: ['Açık', p => ['BEKLIYOR', 'ATANDI', 'ALINDI', 'TESLIM'].includes(p.status)], kontrol: ['Evrak kontrolü', p => p.status === 'TAMAMLANDI'], kapandi: ['Kapandı', p => p.status === 'KAPANDI'], tumu: ['Tümü', () => true] };
@@ -261,7 +261,7 @@ function mtRow(p) {
     <td>${pkBadge(p)}${p.status === 'BEKLIYOR' && p.reason ? `<br><small class="muted clamp2" title="${esc(p.reason)}">${esc(p.reason)}</small>` : ''}</td>
     <td>${p.plate ? `<b>${esc(p.plate)}</b>${p.driver ? '<br><small>' + esc(p.driver) + '</small>' : ''}` : '<span class="muted">—</span>'}</td>
     <td><div class="row" style="flex-wrap:nowrap">${p.status === 'TAMAMLANDI' ? `<button class="btn sm cta" onclick="docModal(${J(p.id)})">${ic('rapor-pdf')}Evrakı kontrol et</button>` : `<button class="btn sm" onclick="docModal(${J(p.id)})">Ayrıntı</button>`}
-      ${['BEKLIYOR', 'ATANDI'].includes(p.status) && p.mtId === st.me.id ? `<button class="btn sm ghost" onclick="pickupCancel(${J(p.id)})">İptal</button>` : ''}</div></td></tr>`;
+      ${['BEKLIYOR', 'ATANDI'].includes(p.status) && p.mtId === st.me.id ? `<button class="btn sm ghost" onclick="pickupCancel(${J(p.id)})">İptal</button>` : ''}${pkDeletable(p) ? `<button class="btn sm ghost" onclick="pickupDelete(${J(p.id)})">Sil</button>` : ''}</div></td></tr>`;
 }
 // İş ayrıntısı ve evrak kontrolü (MT ve ofis)
 function docModal(id) {
@@ -303,6 +303,12 @@ async function saveRoute(id) {
 function closeReq(id, rid) { const note = prompt('Şoföre yanıt / alınan aksiyon (isteğe bağlı):', ''); if (note !== null) dAct(id, 'closeRequest', { rid, note }); }
 async function pickupOp(id, op, data) {
   try { const r = await api('POST', `/api/pickups/${id}/${op}`, data || {}); if (r.errors) { toast('⚠ ' + r.errors.join(' ')); feedback('err'); return false; } toast('✓ Kaydedildi.'); await refresh(); return true; } catch (e) { return false; }
+}
+// sunucudaki kuralın aynısı: araçta / evrak sürecinde olan iş silinmez
+const pkDeletable = p => st.me.role === 'ofis' ? (['BEKLIYOR', 'IPTAL', 'KAPANDI'].includes(p.status) || (p.status === 'TESLIM' && !p.mtId)) : st.me.role === 'mt' && p.mtId === st.me.id && ['BEKLIYOR', 'IPTAL'].includes(p.status);
+function pickupDelete(id) {
+  const p = pickupBy(id);
+  if (confirm((p.docs || []).length ? `${p.no} · ${p.customer} kaydı ve teslim evrakı fotoğrafları silinsin mi? Bu işlem geri alınamaz.` : `${p.no} · ${p.customer} kaydı silinsin mi? Bu işlem geri alınamaz.`)) delReq('/api/pickups/' + id).then(okk => { if (okk && $('#modal') && !$('#modal').hidden) closeModal(); });
 }
 function pickupCancel(id) { const p = pickupBy(id), why = prompt(`${p.no} iptal edilsin mi? Gerekçe (isteğe bağlı):`, ''); if (why !== null) pickupOp(id, 'cancel', { reason: why }); }
 function pickupSuggest(id) {

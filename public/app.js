@@ -848,7 +848,7 @@ function settingsCards() {
     <div class="tbl"><table><thead><tr><th>Ad</th><th>Rol</th><th>Durum</th><th></th></tr></thead><tbody>
     ${st.users.map(u => `<tr><td>${esc(u.name)}</td><td>${ROLE[u.role]}</td><td>${u.active ? '<span class="badge b-SEVK">Aktif</span>' : '<span class="badge b-off">Pasif</span>'}</td>
       <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="resetPin(${J(u.id)},${J(u.name)})">PIN değiştir</button>
-      ${u.id !== st.me.id ? `<button class="btn sm" onclick="setActive(${J(u.id)},${!u.active})">${u.active ? 'Pasifleştir' : 'Aktifleştir'}</button>` : ''}</div></td></tr>`).join('')}
+      ${u.id !== st.me.id ? `<button class="btn sm" onclick="setActive(${J(u.id)},${!u.active})">${u.active ? 'Pasifleştir' : 'Aktifleştir'}</button><button class="btn sm ghost" onclick="delUser(${J(u.id)},${J(u.name)})">Sil</button>` : ''}</div></td></tr>`).join('')}
     </tbody></table></div>
     <form class="grid g4" style="margin-top:12px" onsubmit="event.preventDefault();addUser(this)">
       <div><label>Ad soyad</label><input name="name" required></div>
@@ -924,7 +924,7 @@ function productModal(id, keep) {
   ${palletQty(c) ? `<p class="muted">Tam palet: ${c.casesPerLayer} koli × ${c.layersPerPallet} kat = <b>${fmt(palletQty(c))} ${c.unitsPerCase ? 'adet' : 'koli'}</b></p>` : ''}
   ${chk.errors.length || chk.warnings.length ? `<div class="flash ${chk.errors.length ? 'err' : 'warn'}">${[...chk.errors.map(esc), ...chk.warnings.map(w => ic('uyari') + esc(w))].join('<br>')}</div>` : ''}
   <div id="pfErr"></div>
-  <div class="row" style="justify-content:space-between;margin-top:12px"><small class="muted">* zorunlu. Uyarılar kaydı engellemez.</small><button class="btn cta">${ex ? 'Kaydet' : 'Ürünü ekle'}</button></div>
+  <div class="row" style="justify-content:space-between;margin-top:12px"><small class="muted">* zorunlu. Uyarılar kaydı engellemez.${used ? ' Araç kayıtlarında kullanılan ürün silinemez; Pasif işaretleyin.' : ''}</small><div class="row">${ex ? `<button type="button" class="btn ghost" ${used ? 'disabled' : ''} onclick="delProduct(${J(ex.id)})">Ürünü sil</button>` : ''}<button class="btn cta">${ex ? 'Kaydet' : 'Ürünü ekle'}</button></div></div>
   </form>`);
   if (keep) m.scrollTop = top;
 }
@@ -947,9 +947,20 @@ async function resetPin(id, name) {
 async function setActive(id, active) {
   try { const r = await api('POST', '/api/users/' + id, { active }); if (r.errors) toast(r.errors.join(' ')); await refresh(); } catch (e) {}
 }
+// Silme: sunucu kuralı ihlal ederse (aktif görev, kullanılmış ürün…) gerekçe gösterilir, hiçbir şey silinmez
+async function delReq(url) {
+  try { const r = await api('DELETE', url); if (r.errors) { toast('⚠ ' + r.errors.join(' ')); feedback('err'); return false; } toast('✓ Silindi.'); await refresh(); return true; } catch (e) { return false; }
+}
 async function delShipment(id, plate) {
   if (!confirm(`${plate} kaydı ve olay geçmişi silinsin mi? Bu işlem geri alınamaz.`)) return;
-  try { await api('DELETE', '/api/shipments/' + id); closeModal(); await refresh(); } catch (e) {}
+  if (await delReq('/api/shipments/' + id)) closeModal();
+}
+function delUser(id, name) {
+  if (confirm(`${name} personel listesinden silinsin mi? Giriş yapamaz; geçmiş kayıtlarda adı kalır. Bu işlem geri alınamaz.\n(Geçici olarak durdurmak için “Pasifleştir” kullanın.)`)) delReq('/api/users/' + id);
+}
+async function delProduct(id) {
+  const p = st.products.find(x => x.id === id); if (!p) return;
+  if (confirm(`${p.name} ürün kartı silinsin mi? Bu işlem geri alınamaz.`) && await delReq('/api/products/' + id)) closeModal();
 }
 function detail(id) {
   const s = byId(id); if (!s) return;
