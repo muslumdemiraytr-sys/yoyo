@@ -119,7 +119,39 @@ setInterval(() => { for (const c of clients) c.write(': ping\n\n'); }, 25000);
 
 /* ---------- oturum ---------- */
 const sessions = new Map(); // sha256(token) -> {uid, exp}  (ham token saklanmaz)
-const fails = new Map();    // ip -> {n, t}
+const fails = new Map();    // 'ip:…' / 'u:…' -> {n, t}  hatalı giriş sayaçları
+// Hatalı giriş sınırı hem IP'ye hem kullanıcıya bağlı: X-Forwarded-For istemci tarafından değiştirilebildiği için
+// IP sınırı tek başına yeterli değil; kullanıcı sayacı PIN'in tahminle bulunmasını engeller.
+// 8 hata / 10 dk → kilit. Art arda gelen her kilitte süre ikiye katlanır (10, 20, 40 dk … en çok 24 saat);
+// 24 saat hatasız geçerse kademe sıfırlanır. Güvenilir cihazlar bu sayaçlardan etkilenmediği için meşru kullanıcı erişimini kaybetmez.
+const FAIL_MAX = 8, FAIL_WIN = 10 * 60 * 1000, FAIL_CAP = 24 * 3600 * 1000;
+const failLocked = k => { const f = fails.get(k); return !!f && f.until > Date.now(); };
+const failBump = k => {
+  const now = Date.now(), f = fails.get(k) || { n: 0, t: 0, lv: 0, until: 0 };
+  if (now - Math.max(f.t, f.until) >= FAIL_CAP) f.lv = 0;   // kilit bittikten sonra 24 saat hatasız → kademe sıfır
+  if (f.until && f.until <= now) { f.until = 0; f.n = 0; }   // süresi dolan kilit: sayaç baştan, kademe korunur
+  else if (now - f.t >= FAIL_WIN) f.n = 0;
+  f.n++; f.t = now;
+  if (f.n >= FAIL_MAX) { f.until = now + Math.min(FAIL_WIN * 2 ** f.lv, FAIL_CAP); f.lv++; f.n = 0; }
+  fails.set(k, f);
+};
+const failMins = keys => (Math.max(...keys.map(k => (fails.get(k) || {}).until || 0)) - Date.now()) / 60000;
+setInterval(() => { const now = Date.now(); for (const [k, f] of fails) if (now - Math.max(f.t, f.until) >= FAIL_CAP) fails.delete(k); }, FAIL_WIN).unref();
+// Güvenilir cihaz çerezi (OWASP "device cookie"): başarılı girişten sonra cihaza kullanıcıya özel, imzalı bir işaret verilir.
+// İmza anahtarı kullanıcının sunucudaki PIN özetidir; PIN değişince tüm cihaz işaretleri kendiliğinden geçersiz olur.
+// İşareti olan cihaz, başkalarının tetiklediği kullanıcı/IP kilidinden etkilenmez; yalnızca kendi cihaz sayacına tabi olur.
+const DEV_TTL = 180 * 24 * 3600 * 1000, DEV_MAX = 8;
+const devMac = (u, nonce) => crypto.createHmac('sha256', String(u.pin)).update('yoyo-device:' + u.id + ':' + nonce).digest('hex').slice(0, 32);
+const devList = req => { const m = /(?:^|;\s*)yoyo_dv=([A-Za-z0-9.~]{1,800})/.exec(req.headers.cookie || ''); return m ? m[1].split('~').map(e => e.split('.')).filter(e => e.length === 3).slice(0, DEV_MAX) : []; };
+const devNonce = (req, u) => {
+  const e = devList(req).find(x => x[0] === u.id); if (!e || !/^[a-f0-9]{16}$/.test(e[1]) || !/^[a-f0-9]{32}$/.test(e[2])) return null;
+  const a = Buffer.from(e[2], 'hex'), b = Buffer.from(devMac(u, e[1]), 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b) ? e[1] : null;
+};
+const devCookie = (req, u, nonce) => {
+  const list = [[u.id, nonce, devMac(u, nonce)], ...devList(req).filter(x => x[0] !== u.id)].slice(0, DEV_MAX);
+  return `yoyo_dv=${list.map(x => x.join('.')).join('~')}; HttpOnly; SameSite=Strict; Path=/api/login; Max-Age=${DEV_TTL / 1000}${isHttps(req) ? '; Secure' : ''}`;
+};
 const TTL = 12 * 3600 * 1000;
 const tokenOf = req => { const m = /(?:^|;\s*)yoyo_s=([a-f0-9]+)/.exec(req.headers.cookie || ''); return m ? sha256(m[1]) : null; };
 function currentUser(req) {
@@ -701,15 +733,22 @@ async function api(req, res, url) {
 
   if (p === '/api/login-users' && m === 'GET') return send(res, 200, db.users.filter(u => u.active).map(pubUser));
   if (p === '/api/login' && m === 'POST') {
-    const f = fails.get(ip);
-    if (f && f.n >= 8 && Date.now() - f.t < 10 * 60 * 1000) return send(res, 429, { error: 'Çok fazla hatalı deneme. 10 dakika sonra tekrar deneyin.' });
+    const tooMany = ks => send(res, 429, { error: failMins(ks) <= 10 ? 'Çok fazla hatalı deneme. 10 dakika sonra tekrar deneyin.' : 'Çok fazla hatalı deneme. Daha sonra tekrar deneyin ya da ofisten PIN’inizin yenilenmesini isteyin.' });
     const b = await body(req, 10000);
     const u = db.users.find(x => x.id === b.userId && x.active);
-    if (!u || !checkPin(b.pin, u.pin)) { fails.set(ip, { n: (f && Date.now() - f.t < 600000 ? f.n : 0) + 1, t: Date.now() }); return send(res, 401, { error: 'PIN hatalı.' }); }
-    fails.delete(ip);
+    // Güvenilir cihaz: yalnızca kendi sayacı. Diğerleri: IP sayacı + kullanıcı sayacı (ikisi de 8 hata / 10 dk).
+    const dn = u && devNonce(req, u), keys = dn ? ['d:' + u.id + ':' + dn] : ['ip:' + ip, ...(u ? ['u:' + u.id] : [])];
+    if (keys.some(failLocked)) return tooMany(keys);
+    if (!u || !checkPin(b.pin, u.pin)) {
+      keys.forEach(failBump);
+      if (keys.some(failLocked)) console.warn(`Giriş kilidi: ${keys.filter(failLocked).map(k => k.replace(/^ip:.*/, 'ip').replace(/^(d:[^:]+):.*/, '$1:cihaz')).join(', ')} · ${Math.round(failMins(keys))} dk`);
+      return send(res, 401, { error: 'PIN hatalı.' });
+    }
+    keys.forEach(k => fails.delete(k));
+    const devSet = devCookie(req, u, dn || crypto.randomBytes(8).toString('hex'));
     const tok = crypto.randomBytes(24).toString('hex'), h = sha256(tok), exp = Date.now() + TTL;
     sessions.set(h, { uid: u.id, exp }); await store.putSession(h, u.id, exp);
-    return send(res, 200, { ok: true }, { 'Set-Cookie': `yoyo_s=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${TTL / 1000}${isHttps(req) ? '; Secure' : ''}` });
+    return send(res, 200, { ok: true }, { 'Set-Cookie': [`yoyo_s=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${TTL / 1000}${isHttps(req) ? '; Secure' : ''}`, devSet] });
   }
 
   const u = currentUser(req);
@@ -896,7 +935,7 @@ async function api(req, res, url) {
   if (mm && m === 'POST') {
     const b = await body(req), t = db.users.find(x => x.id === mm[1]);
     if (!t) return send(res, 404, { error: 'Bulunamadı' });
-    if (b.pin != null) { if (!/^\d{4,8}$/.test(String(b.pin))) return send(res, 200, { errors: ['PIN 4–8 haneli rakam olmalı.'] }); t.pin = hashPin(b.pin); }
+    if (b.pin != null) { if (!/^\d{4,8}$/.test(String(b.pin))) return send(res, 200, { errors: ['PIN 4–8 haneli rakam olmalı.'] }); t.pin = hashPin(b.pin); for (const k of [...fails.keys()]) if (k === 'u:' + t.id || k.startsWith('d:' + t.id + ':')) fails.delete(k); }
     if (b.active != null) {
       if (t.id === u.id) return send(res, 200, { errors: ['Kendi hesabınızı pasifleştiremezsiniz.'] });
       t.active = !!b.active;

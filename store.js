@@ -83,32 +83,33 @@ function pgStore(url) {
       return { products: m.products || [], users: m.users || [], settings: m.settings, pickups: m.pickups || [], shipments: sh.rows.map(r => r.data) };
     },
     async save(db) {
+      // Anlık görüntü: tüm JSON metinleri ilk await'ten ÖNCE, senkron üretilir. Kayıt sürerken bellekteki db
+      // değişirse, veritabanına yazılan ve önbelleğe (last) işlenen metin aynı kalır; yeni değişiklik bir sonraki
+      // kayıtta fark olarak görülür ve yazılır (kayıp güncelleme olmaz).
+      const metaJ = new Map(), shipJ = new Map(), shipSt = new Map(), shipCr = new Map();
+      for (const key of ['products', 'users', 'settings', 'pickups']) if (db[key] !== undefined) metaJ.set(key, JSON.stringify(db[key]));
+      for (const s of db.shipments) { shipJ.set(s.id, JSON.stringify(s)); shipSt.set(s.id, s.status); shipCr.set(s.id, (s.times && s.times.created) || Date.now()); }
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        for (const key of ['products', 'users', 'settings', 'pickups']) {
-          if (db[key] === undefined) continue;
-          const j = JSON.stringify(db[key]);
+        for (const [key, j] of metaJ) {
           if (last.meta.get(key) !== j) {
             await client.query('INSERT INTO yoyo_meta (key, data, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, updated_at = now()', [key, j]);
           }
         }
-        const seen = new Set();
-        for (const s of db.shipments) {
-          seen.add(s.id);
-          const j = JSON.stringify(s);
-          if (last.ship.get(s.id) !== j) {
+        for (const [id, j] of shipJ) {
+          if (last.ship.get(id) !== j) {
             await client.query(
               'INSERT INTO yoyo_shipments (id, status, data, created_at, updated_at) VALUES ($1, $2, $3, to_timestamp($4 / 1000.0), now()) ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, data = EXCLUDED.data, updated_at = now()',
-              [s.id, s.status, j, (s.times && s.times.created) || Date.now()]);
+              [id, shipSt.get(id), j, shipCr.get(id)]);
           }
         }
-        const removed = [...last.ship.keys()].filter(id => !seen.has(id));
+        const removed = [...last.ship.keys()].filter(id => !shipJ.has(id));
         if (removed.length) await client.query('DELETE FROM yoyo_shipments WHERE id = ANY($1)', [removed]);
         await client.query('COMMIT');
         // yalnızca başarılı işlemden sonra önbelleği güncelle
-        for (const key of ['products', 'users', 'settings', 'pickups']) if (db[key] !== undefined) last.meta.set(key, JSON.stringify(db[key]));
-        for (const s of db.shipments) last.ship.set(s.id, JSON.stringify(s));
+        for (const [key, j] of metaJ) last.meta.set(key, j);
+        for (const [id, j] of shipJ) last.ship.set(id, j);
         removed.forEach(id => last.ship.delete(id));
       } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
       finally { client.release(); }
