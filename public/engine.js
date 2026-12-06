@@ -196,6 +196,9 @@
     driverSrc: { SRC4: 'SRC 4 (yurt içi eşya)', SRC3: 'SRC 3 (uluslararası eşya)', SRC5: 'SRC 5 (tehlikeli madde)' },
     priority: { NORMAL: 'Normal', YUKSEK: 'Yüksek', ACIL: 'Acil' },
     loadSide: { ARKA: 'Arkadan (rampa)', YAN: 'Yandan (tenteli)', UST: 'Üstten (vinç)' },
+    // müşteri temsilcisi işleri: yük tipi, toplama (parsiyel) ya da komple araç
+    pkKind: { PALET: 'Palet', VARIL: 'Varil', KOLI: 'Koli', IBC: 'IBC tank', CUVAL: 'Çuval / big bag', DIGER: 'Diğer' },
+    pkMode: { PARSIYEL: 'Parsiyel · toplama yapılabilir', KOMPLE: 'Komple araç · başka yük alınmaz' },
     incoterm: { EXW: 'EXW', FCA: 'FCA', FAS: 'FAS', FOB: 'FOB', CFR: 'CFR', CIF: 'CIF', CPT: 'CPT', CIP: 'CIP', DAP: 'DAP', DPU: 'DPU', DDP: 'DDP' }
   };
   const INFO_FIELDS = [
@@ -650,7 +653,7 @@
   // İstanbul saatiyle günün dakikası (sunucu UTC'de çalışsa da aynı sonuç)
   const trNow = () => hm(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()));
   const DRIVER_REQ = { gecikme: 'Gecikme / trafik', adres: 'Adres bulunamadı', musteri: 'Müşteri yok / teslim alınmadı', hasar: 'Hasar / eksik yük', sira: 'Sıra değişikliği isteği', arac: 'Araç arızası', diger: 'Diğer' };
-  const PICKUP_STATUS = { BEKLIYOR: 'Araç bekliyor', ATANDI: 'Araca atandı', ALINDI: 'Alındı · araçta', TESLIM: 'Teslim edildi', IPTAL: 'İptal' };
+  const PICKUP_STATUS = { BEKLIYOR: 'Araç bekliyor', ATANDI: 'Araca atandı', ALINDI: 'Alındı · araçta', TESLIM: 'Teslim edildi', TAMAMLANDI: 'Tamamlandı · evrak kontrolde', KAPANDI: 'Kapandı', IPTAL: 'İptal' };
 
   // Birim / alım yükü: kg, hacim (m³), taban alanı (m²)
   function unitLoads(s, products) {
@@ -792,6 +795,10 @@
     if (p.food && ps.some(x => x.adr)) why.push('Araçta tehlikeli madde var; gıda yükü aynı araca alınmaz.');
     if (p.cold && !info.tempControlled) why.push('Soğuk zincir yükü; araç sıcaklık kontrollü değil.');
     if (+p.h > vt.H || Math.min(+p.l, +p.w) > vt.W) why.push('Yükün ölçüsü araç kasasına sığmıyor.');
+    // komple araç: araçta başka teslimat ya da alım olamaz; komple işi olan araca da başka yük alınmaz
+    const others = (pickups || []).filter(x => x.id !== p.id && x.shipId === s.id && ['ATANDI', 'ALINDI'].includes(x.status));
+    if (p.mode === 'KOMPLE' && (s.orders.some(o => !o.delivered) || others.length)) why.push('Komple araç işi: araçta başka teslimat ya da alım var.');
+    if (p.mode !== 'KOMPLE' && others.some(x => x.mode === 'KOMPLE')) why.push('Araç komple bir işe ayrılmış; başka yük alınamaz.');
     if (why.length) return { ok: false, why, notes };
     const base = routeFor(s, products, (pickups || []).filter(x => x.id !== p.id), settings);
     const tmp = Object.assign({}, p, { shipId: s.id, status: 'ATANDI' });

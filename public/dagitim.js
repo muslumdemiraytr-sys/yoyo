@@ -9,6 +9,14 @@ const prioTag = p => p === 'ACIL' ? `<span class="tag t-acil">${ic('uyari')}ACİ
 const routeOf = (s, opt) => routeFor(s, st.products, st.pickups || [], st.settings || {}, opt);
 const drvName = s => s && s.driverUserId ? ((st.users.find(u => u.id === s.driverUserId) || {}).name || s.driver || '') : '';
 const pickupBy = id => (st.pickups || []).find(p => p.id === id);
+// alım / iş durumu rozeti ve yük özeti (ofis, MT ve şoför ekranlarında ortak)
+const PK_CLS = { BEKLIYOR: 'b-YUKLENIYOR', ATANDI: 'b-ATANDI', ALINDI: 'b-YOLDA', TESLIM: 'b-SEVK', TAMAMLANDI: 'b-HAZIR', KAPANDI: 'b-off', IPTAL: 'b-off' };
+const pkBadge = p => `<span class="badge ${PK_CLS[p.status] || 'b-off'}">${p.mtId && p.status === 'TESLIM' ? (p.docReturn ? 'Evrak geri gönderildi' : 'Teslim edildi · evrak bekleniyor') : PICKUP_STATUS[p.status]}</span>`;
+const pkKindName = p => SEL.pkKind[p.kind || 'PALET'];
+const pkTags = p => `${p.mode === 'KOMPLE' ? ' <span class="tag t-yuksek">KOMPLE</span>' : p.mtId ? ' <span class="tag t-st">PARSİYEL</span>' : ''}${p.adr ? ` <span class="tag t-adr">ADR ${esc(p.adr)}</span>` : ''}${p.food ? ' <span class="tag t-st">GIDA</span>' : ''}${p.cold ? ' <span class="tag t-cold">SOĞUK</span>' : ''}${p.stack ? '' : ' <span class="tag t-fr">İSTİFLENMEZ</span>'}`;
+const pkRoute = p => `${p.src === 'DEPO' ? 'Depo' : esc([p.address, p.city].filter(Boolean).join(', ') || locText(p.lat, p.lng))} → ${p.dest === 'ADRES' ? esc(p.destName || p.destAddress || 'varış adresi') : 'depo'}`;
+// yük tipine göre önerilen ölçü (cm) ve adet başına ağırlık (kg)
+const PK_DEF = { PALET: [120, 80, 120, 300, true], VARIL: [60, 60, 90, 220, false], KOLI: [60, 40, 40, 15, true], IBC: [120, 100, 116, 1000, false], CUVAL: [90, 90, 120, 1000, false] };
 const stopRef = (s, x) => x.kind === 'D' ? s.orders.find(o => o.no === x.ref) : pickupBy(x.ref);
 const win = x => x.at != null ? 'Kesin ' + hhmm(x.at) : (x.ws != null || x.we != null) ? `${x.ws != null ? hhmm(x.ws) : '…'}–${x.we != null ? hhmm(x.we) : '…'}` : '—';
 const navUrl = x => `https://www.google.com/maps/dir/?api=1&destination=${x.lat},${x.lng}&travelmode=driving`;
@@ -197,7 +205,7 @@ function vDispatch() {
   </div>
 
   <div class="card">
-    <div class="card-h"><h2>${ic('alim')}Yük alım talepleri</h2><div class="row"><span class="muted">${pk.filter(p => ['BEKLIYOR', 'ATANDI', 'ALINDI'].includes(p.status)).length} açık</span><button class="btn sm cta" onclick="pickupForm()">${ic('arti')}Yeni alım talebi</button></div></div>
+    <div class="card-h"><h2>${ic('alim')}Yük alım talepleri</h2><div class="row"><span class="muted">${pk.filter(p => ['BEKLIYOR', 'ATANDI', 'ALINDI'].includes(p.status)).length} açık${pk.some(p => p.status === 'TAMAMLANDI') ? ` · <b>${pk.filter(p => p.status === 'TAMAMLANDI').length} evrak kontrolde</b>` : ''}</span><button class="btn sm cta" onclick="pickupForm()">${ic('arti')}Yeni alım talebi</button></div></div>
     <p class="muted" style="margin-top:0">Alım talebi girildiğinde sistem araçları tek tek dener: her duraktan sonraki yük (kg, hacim, taban alanı), ADR / gıda / soğuk zincir uyumu, acil teslimatlara etkisi ve ek yol. Teslimatlarla boşalan kapasite yeniden kullanılır. ${st.settings && st.settings.autoAssign ? '<b>Otomatik atama açık</b>: mühürsüz ve sorunsuz en iyi araca hemen atanır.' : 'Öneriyi ofis onaylar (otomatik atama ayarlardan açılabilir).'}</p>
     ${pk.length ? `<div class="tbl"><table><thead><tr><th>No</th><th>Alım noktası</th><th>Saat</th><th>Yük</th><th>Durum</th><th>Araç / öneri</th><th></th></tr></thead><tbody>${[...pk].reverse().slice(0, 60).map(pickupRow).join('')}</tbody></table></div>` : `<div class="empty">${ill('veri-yok', 112)}Henüz alım talebi yok.</div>`}
   </div>
@@ -209,20 +217,82 @@ function vDispatch() {
   ${routeSettingsCard()}`;
 }
 function pickupRow(p) {
-  const s = p.shipId ? byId(p.shipId) : null, ld = pickupLoad(p, VT.tir), cls = { BEKLIYOR: 'b-YUKLENIYOR', ATANDI: 'b-ATANDI', ALINDI: 'b-YOLDA', TESLIM: 'b-SEVK', IPTAL: 'b-off' }[p.status];
+  const s = p.shipId ? byId(p.shipId) : null, ld = pickupLoad(p, VT.tir);
   let sug = '';
   if (p.status === 'BEKLIYOR') {
     const b = suggestPickup(p, st.shipments, st.products, st.pickups, st.settings)[0];
     const why = b ? b.why[0] : 'Aktif araç bulunmuyor.';
     sug = b && b.ok ? `<small>Öneri: <b>${esc(b.s.plate)}</b> · ${b.stopNo}. durak · +${fmt(b.addKm)} km</small>` : `<small class="late-t" title="${esc(why)}">${ic('uyari')}Uygun araç yok</small><br><small class="muted clamp2">${esc(why)}</small>`;
   }
-  return `<tr class="${p.status === 'IPTAL' || p.status === 'TESLIM' ? 'dim' : ''}"><td><b>${esc(p.no)}</b></td>
-    <td>${esc(p.customer)} ${prioTag(p.priority)}<br><small class="muted">${esc([p.address, p.city].filter(Boolean).join(', ') || locText(p.lat, p.lng))}${p.dest === 'ADRES' ? ' → ' + esc(p.destName || 'varış adresi') : ' → depo'}</small></td>
+  return `<tr class="${['IPTAL', 'KAPANDI'].includes(p.status) || (p.status === 'TESLIM' && !p.mtId) ? 'dim' : ''}"><td><b>${esc(p.no)}</b>${p.mtId ? `<br><small class="muted">MT: ${esc(p.mtName || '')}</small>` : ''}</td>
+    <td>${esc(p.customer)} ${prioTag(p.priority)}<br><small class="muted">${pkRoute(p)}</small></td>
     <td>${p.readyAt ? 'Hazır ' + esc(p.readyAt) : '—'}${p.until ? '<br><small>Son ' + esc(p.until) + '</small>' : ''}</td>
-    <td>${p.qty} × ${fmt(p.l)}×${fmt(p.w)}×${fmt(p.h)} cm<br><small>${fmt(ld.kg)} kg${p.adr ? ` · <span class="tag t-adr">ADR ${esc(p.adr)}</span>` : ''}${p.food ? ' · <span class="tag t-st">GIDA</span>' : ''}${p.cold ? ' · <span class="tag t-cold">SOĞUK</span>' : ''}${p.stack ? '' : ' · <span class="tag t-fr">İSTİFLENMEZ</span>'}</small></td>
-    <td><span class="badge ${cls}">${PICKUP_STATUS[p.status]}</span></td>
+    <td>${p.qty} × ${esc(pkKindName(p))} · ${fmt(p.l)}×${fmt(p.w)}×${fmt(p.h)} cm<br><small>${fmt(ld.kg)} kg${pkTags(p)}</small></td>
+    <td>${pkBadge(p)}</td>
     <td>${s ? `<b>${esc(s.plate)}</b>${drvName(s) ? '<br><small>' + esc(drvName(s)) + '</small>' : ''}` : sug}</td>
-    <td><div class="row" style="flex-wrap:nowrap">${p.status === 'BEKLIYOR' ? `<button class="btn sm" onclick="pickupSuggest(${J(p.id)})">Araç seç</button>` : ''}${p.status === 'ATANDI' ? `<button class="btn sm" onclick="pickupOp(${J(p.id)},'unassign')">Araçtan çıkar</button>` : ''}${['BEKLIYOR', 'ATANDI'].includes(p.status) ? `<button class="btn sm ghost" onclick="pickupCancel(${J(p.id)})">İptal</button>` : ''}</div></td></tr>`;
+    <td><div class="row" style="flex-wrap:nowrap">${p.status === 'BEKLIYOR' ? `<button class="btn sm" onclick="pickupSuggest(${J(p.id)})">Araç seç</button>` : ''}${p.status === 'ATANDI' ? `<button class="btn sm" onclick="pickupOp(${J(p.id)},'unassign')">Araçtan çıkar</button>` : ''}${['BEKLIYOR', 'ATANDI'].includes(p.status) ? `<button class="btn sm ghost" onclick="pickupCancel(${J(p.id)})">İptal</button>` : ''}${p.mtId && ['TESLIM', 'TAMAMLANDI', 'KAPANDI'].includes(p.status) ? `<button class="btn sm${p.status === 'TAMAMLANDI' ? ' cta' : ''}" onclick="docModal(${J(p.id)})">${ic('rapor-pdf')}Evrak</button>` : ''}</div></td></tr>`;
+}
+/* =================== MÜŞTERİ TEMSİLCİSİ EKRANI =================== */
+const MT_F = { acik: ['Açık', p => ['BEKLIYOR', 'ATANDI', 'ALINDI', 'TESLIM'].includes(p.status)], kontrol: ['Evrak kontrolü', p => p.status === 'TAMAMLANDI'], kapandi: ['Kapandı', p => p.status === 'KAPANDI'], tumu: ['Tümü', () => true] };
+function vMT() {
+  const all = (st.pickups || []).filter(p => p.mtId), mineOnly = ui.mtMine !== false, base = mineOnly ? all.filter(p => p.mtId === st.me.id) : all;
+  const f = MT_F[ui.mtF] ? ui.mtF : (base.some(p => p.status === 'TAMAMLANDI') ? 'kontrol' : 'acik'); ui.mtF = f;
+  const n = k => base.filter(MT_F[k][1]).length, list = [...base.filter(MT_F[f][1])].reverse();
+  return `<div class="grid g4" style="margin-bottom:16px">
+    <div class="kpi"><small>Araç bekleyen</small><b>${base.filter(p => p.status === 'BEKLIYOR').length}</b><small>Ofis araç atayacak</small></div>
+    <div class="kpi"><small>Yolda / teslimde</small><b>${base.filter(p => ['ATANDI', 'ALINDI', 'TESLIM'].includes(p.status)).length}</b><small>${base.filter(p => p.status === 'TESLIM').length} iş evrak bekliyor</small></div>
+    <div class="kpi"><small>Tamamlandı</small><b>${n('kontrol')}</b><small>Evrak kontrolünüzü bekliyor</small></div>
+    <div class="kpi"><small>Kapandı</small><b>${n('kapandi')}</b><small>Evrakı kontrol edilmiş</small></div></div>
+  <div class="card">
+    <div class="card-h"><h2>${ic('kayit')}İşler</h2><button class="btn cta" onclick="ui.pkDraft=null;pickupForm()">${ic('arti')}Yeni iş</button></div>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <div class="row">${Object.entries(MT_F).map(([k, [l]]) => `<button class="btn sm ${k === f ? 'primary' : 'ghost'}" onclick="ui.mtF='${k}';render()">${l} (${n(k)})</button>`).join('')}</div>
+      <label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" style="width:auto" ${mineOnly ? 'checked' : ''} onchange="ui.mtMine=this.checked;render()"> Yalnızca benim işlerim</label></div>
+    ${list.length ? `<div class="tbl"><table><thead><tr><th>No</th><th>Müşteri · güzergâh</th><th>Yük</th><th>Durum</th><th>Araç / şoför</th><th></th></tr></thead><tbody>${list.slice(0, 100).map(mtRow).join('')}</tbody></table></div>`
+      : `<div class="empty">${ill('veri-yok', 112)}${f === 'kontrol' ? 'Evrak kontrolü bekleyen iş yok.' : 'Bu listede iş yok.'}${base.length ? '' : ' “Yeni iş” ile ilk işinizi açın.'}</div>`}
+  </div>
+  <p class="muted">${ic('kilit')}Akış: iş açılır → ofis araç atar → şoför yükü alır ve teslim eder → şoför imzalı evrakın fotoğrafını çeker ve iş “Tamamlandı” olur → siz evrakı kontrol edince iş “Kapandı” olur. Evrak eksik ya da hatalıysa gerekçeyle şoföre geri gönderebilirsiniz.</p>`;
+}
+function mtRow(p) {
+  const ld = pickupLoad(p, VT.tir);
+  return `<tr class="${['IPTAL', 'KAPANDI'].includes(p.status) ? 'dim' : ''}"><td><b>${esc(p.no)}</b><br><small class="muted">${fdt(p.createdAt)}${p.mtId !== st.me.id ? ' · ' + esc(p.mtName || '') : ''}</small></td>
+    <td>${esc(p.customer)} ${prioTag(p.priority)}<br><small class="muted">${pkRoute(p)}</small></td>
+    <td>${p.qty} × ${esc(pkKindName(p))} · ${fmt(p.l)}×${fmt(p.w)}×${fmt(p.h)} cm<br><small>${fmt(ld.kg)} kg${pkTags(p)}</small></td>
+    <td>${pkBadge(p)}${p.status === 'BEKLIYOR' && p.reason ? `<br><small class="muted clamp2" title="${esc(p.reason)}">${esc(p.reason)}</small>` : ''}</td>
+    <td>${p.plate ? `<b>${esc(p.plate)}</b>${p.driver ? '<br><small>' + esc(p.driver) + '</small>' : ''}` : '<span class="muted">—</span>'}</td>
+    <td><div class="row" style="flex-wrap:nowrap">${p.status === 'TAMAMLANDI' ? `<button class="btn sm cta" onclick="docModal(${J(p.id)})">${ic('rapor-pdf')}Evrakı kontrol et</button>` : `<button class="btn sm" onclick="docModal(${J(p.id)})">Ayrıntı</button>`}
+      ${['BEKLIYOR', 'ATANDI'].includes(p.status) && p.mtId === st.me.id ? `<button class="btn sm ghost" onclick="pickupCancel(${J(p.id)})">İptal</button>` : ''}</div></td></tr>`;
+}
+// İş ayrıntısı ve evrak kontrolü (MT ve ofis)
+function docModal(id) {
+  const p = pickupBy(id); if (!p) return;
+  const s = !p.plate && p.shipId && typeof byId === 'function' ? byId(p.shipId) : null, plate = p.plate || (s && s.plate), driver = p.driver || (s && drvName(s));
+  const docs = p.docs || [], can = p.status === 'TAMAMLANDI' && ['mt', 'ofis'].includes(st.me.role);
+  openModal(`<div class="card-h"><div><h2>${ic('rapor-pdf')}${esc(p.no)} · ${esc(p.customer)}</h2><small>${pkRoute(p)}</small></div><div class="row">${pkBadge(p)}<button class="btn" onclick="closeModal()">Kapat</button></div></div>
+  <dl class="kv"><dt>Yük</dt><dd>${p.qty} × ${esc(pkKindName(p))} · ${fmt(p.l)}×${fmt(p.w)}×${fmt(p.h)} cm · ${fmt(pickupLoad(p, VT.tir).kg)} kg${pkTags(p)}</dd>
+    <dt>Araç</dt><dd>${plate ? esc(plate) + (driver ? ' · ' + esc(driver) : '') : '—'}</dd>
+    ${p.contactName || p.contactPhone ? `<dt>Yetkili</dt><dd>${esc([p.contactName, p.contactPhone].filter(Boolean).join(' · '))}</dd>` : ''}
+    ${p.note ? `<dt>Not</dt><dd>${esc(p.note)}</dd>` : ''}
+    ${p.mtName ? `<dt>Müşteri temsilcisi</dt><dd>${esc(p.mtName)}</dd>` : ''}</dl>
+  <h3 style="margin:16px 0 8px">Teslim evrakı</h3>
+  ${docs.length ? docs.map((d, i) => `<div class="sub" style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><b>${i === docs.length - 1 ? 'Son gönderim' : (i + 1) + '. gönderim'}${d.docNo ? ' · belge no ' + esc(d.docNo) : ''}</b><small class="muted">${esc(d.who)} · ${fdt(d.t)}</small></div>
+    ${d.note ? `<p style="margin:6px 0">${esc(d.note)}</p>` : ''}
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">${d.pages.map((g, k) => `<a href="${esc(g.url)}" target="_blank" rel="noopener" title="Sayfa ${k + 1} · SHA-256 ${esc(g.sha256 || '')}"><img src="${esc(g.url)}" alt="Evrak sayfa ${k + 1}" style="height:140px;border-radius:8px;border:1px solid var(--line)"></a>`).join('')}</div></div>`).join('')
+    : `<p class="muted">${p.status === 'TESLIM' ? 'Şoförün evrakı işlemesi bekleniyor.' : 'Evrak, yük teslim edildikten sonra şoför tarafından işlenir.'}</p>`}
+  ${p.docReturn && p.status === 'TESLIM' ? `<div class="flash warn">${ic('uyari')}Geri gönderildi: ${esc(p.docReturn.reason)} · ${esc(p.docReturn.who)}, ${fdt(p.docReturn.t)}</div>` : ''}
+  ${can ? `<div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" onclick="docReturn(${J(p.id)})">${ic('sorun-uyari')}Eksik / hatalı · şoföre geri gönder</button><button class="btn cta" onclick="docClose(${J(p.id)})">${ic('tamam')}Evrak tamam · işi kapat</button></div>` : ''}
+  ${p.closedAt ? `<p class="muted">${ic('tamam')}Kapandı: ${esc(p.closedBy || '')} · ${fdt(p.closedAt)}</p>` : ''}
+  <h3 style="margin:16px 0 8px">Geçmiş</h3>
+  <ul class="muted" style="margin:0;padding-left:18px">${(p.log || []).map(l => `<li>${fdt(l.t)} · ${esc(l.who)} · ${esc(l.msg)}</li>`).join('')}</ul>`);
+}
+async function docClose(id) {
+  const note = prompt('Evrak kontrol edildi, iş kapatılacak. Not (isteğe bağlı):', '');
+  if (note !== null && await pickupOp(id, 'close', { note })) closeModal();
+}
+async function docReturn(id) {
+  const reason = prompt('Evrakta ne eksik ya da hatalı? (şoför görür)', '');
+  if (reason === null) return; if (!reason.trim()) return toast('⚠ Gerekçe yazın.');
+  if (await pickupOp(id, 'reopen', { reason })) closeModal();
 }
 async function saveRoute(id) {
   const s = byId(id), r = routeOf(s, { optimize: !!(ui.opt && ui.opt[id]) });
@@ -251,33 +321,45 @@ async function pickupAssign(pid, sid, sealed) {
   if (await pickupOp(pid, 'assign', { shipId: sid })) closeModal();
 }
 function pickupForm() {
-  const d = ui.pkDraft || (ui.pkDraft = { priority: 'NORMAL', dest: 'DEPO', qty: 1, l: 120, w: 80, h: 120, kg: 300, stack: true });
+  const d = ui.pkDraft || (ui.pkDraft = { priority: 'NORMAL', kind: 'PALET', src: 'ADRES', mode: 'PARSIYEL', dest: st.me.role === 'mt' ? 'ADRES' : 'DEPO', qty: 1, l: 120, w: 80, h: 120, kg: 300, stack: true });
+  const mt = st.me.role === 'mt', depo = d.src === 'DEPO';
+  const radio = (k, v, l) => `<label class="row" style="margin:0;color:var(--ink)"><input type="radio" name="pk${k}" style="width:auto" ${d[k] === v ? 'checked' : ''} onchange="ui.pkDraft.${k}=${J(v)};pickupForm()"> ${l}</label>`;
   const inp = (k, l, o) => `<div><label>${l}</label><input ${o || ''} value="${esc(d[k] ?? '')}" oninput="ui.pkDraft.${k}=this.value"></div>`;
   const chk = (k, l) => `<label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" style="width:auto" ${d[k] ? 'checked' : ''} onchange="ui.pkDraft.${k}=this.checked"> ${l}</label>`;
-  openModal(`<div class="card-h"><h2>${ic('alim')}Yeni alım talebi</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
+  openModal(`<div class="card-h"><h2>${ic('alim')}${mt ? 'Yeni iş' : 'Yeni alım talebi'}</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
   <form onsubmit="event.preventDefault();sendPickup()">
-  <h3 style="margin:0 0 8px">Alım noktası</h3>
-  <div class="grid g3">${inp('customer', 'Firma / kişi *', 'required maxlength="80"')}${inp('address', 'Adres', 'maxlength="160"')}${inp('city', 'İl / ilçe', 'maxlength="40"')}
-    <div><label>Konum (enlem, boylam) *</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input value="${esc(d.loc ?? '')}" placeholder="38.4237, 27.1428" inputmode="decimal" oninput="ui.pkDraft.loc=this.value"><button type="button" class="btn sm" title="Haritadan seç / adresten bul" onclick="pickPickupLoc('loc')">${ic('konum')}</button></div></div>${inp('contactName', 'Yetkili kişi', 'maxlength="60"')}${inp('contactPhone', 'Telefon', 'type="tel" maxlength="20"')}
-    ${inp('readyAt', 'Yük hazır olma saati', 'type="time"')}${inp('until', 'En geç alım saati', 'type="time"')}
+  <h3 style="margin:0 0 8px">Yük nereden çıkacak?</h3>
+  <div class="row" style="gap:18px;margin-bottom:10px">${radio('src', 'ADRES', 'Müşteri adresinden alınacak (toplama)')}${radio('src', 'DEPO', 'Depodan çıkacak')}</div>
+  <div class="grid g3">${inp('customer', mt ? 'Müşteri *' : 'Firma / kişi *', 'required maxlength="80"')}${depo ? '' : inp('address', 'Alım adresi', 'maxlength="160"') + inp('city', 'İl / ilçe', 'maxlength="40"') + `
+    <div><label>Alım konumu (enlem, boylam) *</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input value="${esc(d.loc ?? '')}" placeholder="38.4237, 27.1428" inputmode="decimal" oninput="ui.pkDraft.loc=this.value"><button type="button" class="btn sm" title="Haritadan seç / adresten bul" onclick="pickPickupLoc('loc')">${ic('konum')}</button></div></div>`}${inp('contactName', 'Yetkili kişi', 'maxlength="60"')}${inp('contactPhone', 'Telefon', 'type="tel" maxlength="20"')}
+    ${inp('readyAt', 'Yük hazır olma saati', 'type="time"')}${inp('until', depo ? 'En geç çıkış saati' : 'En geç alım saati', 'type="time"')}
     <div><label>Öncelik</label><select onchange="ui.pkDraft.priority=this.value">${Object.entries(SEL.priority).map(([k, v]) => `<option value="${k}" ${d.priority === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
   <h3 style="margin:16px 0 8px">Yük</h3>
-  <div class="grid g4">${inp('qty', 'Parça / palet sayısı *', 'type="number" min="1" max="500" required')}${inp('kg', 'Parça başına kg *', 'type="number" step="0.1" min="0" required')}${inp('serviceMin', 'Yükleme süresi (dk)', 'type="number" min="1" placeholder="' + ((st.settings && st.settings.route && st.settings.route.service) || ROUTE_DEF.service) + '"')}<div></div>
+  <div class="grid g4"><div><label>Yük tipi *</label><select onchange="pkKind(this.value)">${Object.entries(SEL.pkKind).map(([k, v]) => `<option value="${k}" ${(d.kind || 'PALET') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    ${inp('qty', `${pkKindName(d)} adedi *`, 'type="number" min="1" max="500" required')}${inp('kg', 'Adet başına kg *', 'type="number" step="0.1" min="0" required')}${inp('serviceMin', 'Yükleme süresi (dk)', 'type="number" min="1" placeholder="' + ((st.settings && st.settings.route && st.settings.route.service) || ROUTE_DEF.service) + '"')}
     ${inp('l', 'Boy (cm) *', 'type="number" min="1" required')}${inp('w', 'En (cm) *', 'type="number" min="1" required')}${inp('h', 'Yükseklik (cm) *', 'type="number" min="1" required')}
     <div><label>ADR sınıfı</label><select onchange="ui.pkDraft.adr=this.value"><option value="">— tehlikeli değil —</option>${Object.entries(SEL.adr).map(([k, v]) => `<option value="${k}" ${d.adr === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
   <div class="row" style="margin-top:10px;gap:18px">${chk('stack', 'İstiflenebilir')}${chk('food', 'Gıda')}${chk('cold', 'Soğuk zincir (2–8 °C)')}</div>
-  <h3 style="margin:16px 0 8px">Alınan yük nereye?</h3>
+  <h3 style="margin:16px 0 8px">Araç</h3>
+  <div class="row" style="gap:18px">${radio('mode', 'PARSIYEL', SEL.pkMode.PARSIYEL)}${radio('mode', 'KOMPLE', SEL.pkMode.KOMPLE)}</div>
+  <h3 style="margin:16px 0 8px">Yük nereye gidecek?</h3>
   <div class="row" style="gap:18px"><label class="row" style="margin:0;color:var(--ink)"><input type="radio" name="pkd" style="width:auto" ${d.dest !== 'ADRES' ? 'checked' : ''} onchange="ui.pkDraft.dest='DEPO';pickupForm()"> Depoya (dönüşte)</label>
     <label class="row" style="margin:0;color:var(--ink)"><input type="radio" name="pkd" style="width:auto" ${d.dest === 'ADRES' ? 'checked' : ''} onchange="ui.pkDraft.dest='ADRES';pickupForm()"> Başka bir adrese</label></div>
   ${d.dest === 'ADRES' ? `<div class="grid g3" style="margin-top:8px">${inp('destName', 'Varış firma / kişi', 'maxlength="80"')}<div><label>Varış konumu (enlem, boylam) *</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input value="${esc(d.dloc ?? '')}" placeholder="38.4600, 27.2100" inputmode="decimal" oninput="ui.pkDraft.dloc=this.value"><button type="button" class="btn sm" title="Haritadan seç / adresten bul" onclick="pickPickupLoc('dloc')">${ic('konum')}</button></div></div>${inp('dUntil', 'En geç teslim saati', 'type="time"')}</div>` : ''}
   ${inp('note', 'Not (şoför görür)', 'maxlength="300"').replace('<div>', '<div style="margin-top:12px">')}
   <div id="pkErr"></div>
-  <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn cta">Talebi oluştur ve araç öner</button></div></form>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn cta">${mt ? 'İşi oluştur' : 'Talebi oluştur ve araç öner'}</button></div></form>
   <p class="muted">${ic('konum')} düğmesiyle konumu haritada işaretleyin ya da adresten bulun. Google Haritalar’dan kopyalanan “38.4237, 27.1428” biçimi de kabul edilir.</p>`);
+}
+function pkKind(k) {
+  const d = ui.pkDraft, v = PK_DEF[k]; d.kind = k;
+  if (v) [d.l, d.w, d.h, d.kg, d.stack] = v;
+  pickupForm();
 }
 async function sendPickup() {
   const d = Object.assign({}, ui.pkDraft), L1 = parseLoc(d.loc), L2 = parseLoc(d.dloc), e = [];
-  if (d.loc && !L1) e.push('Konumu “enlem, boylam” biçiminde girin (ör. 38.4237, 27.1428).');
+  if (d.src === 'DEPO') delete d.loc;
+  else if (d.loc && !L1) e.push('Konumu “enlem, boylam” biçiminde girin (ör. 38.4237, 27.1428).');
   if (d.dest === 'ADRES' && !L2) e.push('Varış konumunu “enlem, boylam” biçiminde girin.');
   if (e.length) { $('#pkErr').innerHTML = `<div class="flash err" style="margin-top:12px">${e.map(esc).join('<br>')}</div>`; return; }
   if (L1) [d.lat, d.lng] = L1; if (L2) [d.dlat, d.dlng] = L2;
@@ -430,6 +512,7 @@ function vDriver() {
       ${s.status === 'YOLDA' ? `<button class="btn ${r.seq.length ? '' : 'primary'}" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Araç boşaldı · beklemeye al</button>` : ''}</div>
   </div>
   ${r.warnings.length && on ? `<div class="flash warn">${r.warnings.map(w => ic('uyari') + esc(w)).join('<br>')}</div>` : ''}
+  ${docWaitCard()}
   ${x ? nextStop(s, x, l, r.seq.length) : on ? `<div class="card"><div class="empty">${ill('yukleme-tamam', 220)}Tüm duraklar tamamlandı. Depoya dönüp “Araç boşaldı” ile kapatın.</div></div>` : ''}
   ${r.seq.length ? `<div class="card"><div class="card-h"><h2>${ic('konum')}Rota</h2><span class="muted">~${fmt(r.km)} km · bitiş ~${hhmm(r.end)}</span></div><div id="mapSlot" class="map"></div>
     <ol class="stops">${r.seq.map((y, i) => { const g = r.legs[i]; return `<li class="${i === 0 ? 'now' : ''}${g.late > 0.5 ? ' late' : ''}"><span class="rnum k-${y.kind}${y.prio === 'ACIL' ? ' acil' : ''}">${i + 1}</span><div><b>${esc(y.label)}</b> ${prioTag(y.prio)}<br><small>${KIND[y.kind]} · ~${hhmm(g.arr)}${win(y) !== '—' ? ' · pencere ' + win(y) : ''}${g.late > 0.5 ? ` · <span class="late-t">${Math.round(g.late)} dk geç</span>` : ''}</small></div></li>`; }).join('')}</ol></div>` : ''}
@@ -444,7 +527,7 @@ function nextStop(s, x, l, n) {
   const note = x.kind === 'D' ? [ref.deliveryNote, ref.orderNote].filter(Boolean).join(' · ') : ref.note;
   const act = !on ? '' : x.kind === 'D' ? `<button class="btn cta lg" onclick="driverDeliver(${J(s.id)},${J(ref.no)})">${ic('tamam')}Teslim edildi</button>`
     : x.kind === 'P' ? `<button class="btn cta lg" onclick="driverPickup(${J(s.id)},${J(ref.id)})">${ic('alim')}Yük alındı</button>`
-    : `<button class="btn cta lg" onclick="dAct(${J(s.id)},'drop',{pid:${J(ref.id)}})">${ic('tamam')}Yükü bıraktım</button>`;
+    : `<button class="btn cta lg" onclick="driverDrop(${J(s.id)},${J(ref.id)})">${ic('tamam')}Yükü bıraktım</button>`;
   return `<div class="card next-stop${x.prio === 'ACIL' ? ' acil' : ''}">
     <div class="card-h"><h2>${ic('konum')}Sıradaki durak · 1/${n}</h2><div class="row">${prioTag(x.prio)}<span class="badge b-ATANDI">${KIND[x.kind]}</span></div></div>
     <div class="ns-name">${esc(x.label)}</div>
@@ -467,6 +550,37 @@ function loadCard(s) {
   ${left.map(o => { const us = live(s).filter(u => u.order === o.no); return `<tr><td><b>${esc(o.no)}</b> ${prioTag(o.priority)}</td><td>${esc(o.shipToName || o.customer)}${o.city ? '<br><small class="muted">' + esc(o.city) + '</small>' : ''}</td><td>${us.length} birim · ${fmt(us.reduce((a, u) => a + prod(u.pid).kg, 0))} kg${us.some(u => prod(u.pid).adr) ? ' <span class="tag t-adr">ADR</span>' : ''}${us.some(u => prod(u.pid).fragile) ? ' <span class="tag t-fr">KIRILGAN</span>' : ''}</td></tr>`; }).join('')}
   ${pk.map(p => `<tr><td><b>${esc(p.no)}</b> <span class="tag t-st">ALIM</span></td><td>${esc(p.customer)} → ${esc(p.dest === 'ADRES' ? p.destName || 'varış adresi' : 'depo')}</td><td>${p.qty} parça · ${fmt(pickupLoad(p, VT[s.vtype]).kg)} kg</td></tr>`).join('')}
   </tbody></table></div></div>`;
+}
+// MT işi: yük bırakılınca teslim evrakı istenir
+async function driverDrop(sid, pid) {
+  const f = await dAct(sid, 'drop', { pid });
+  if (f && f.type !== 'err' && (pickupBy(pid) || {}).mtId) driverDoc(sid, pid);
+}
+function docWaitCard() {
+  const list = (st.pickups || []).filter(p => p.mtId && p.status === 'TESLIM');
+  if (!list.length) return '';
+  return `<div class="card next-stop acil"><div class="card-h"><h2>${ic('rapor-pdf')}Evrak bekleyen işler</h2><span class="muted">${list.length} iş</span></div>
+  <p class="muted" style="margin-top:0">Teslimden sonra imzalı irsaliye / teslim belgesinin fotoğrafını çekin. Evrak işlenince iş otomatik “Tamamlandı” olur.</p>
+  ${list.map(p => { const s = byId(p.shipId); return `<div class="row req" style="justify-content:space-between"><div><b>${esc(p.no)}</b> · ${esc(p.customer)} → ${esc(p.dest === 'ADRES' ? p.destName || 'varış adresi' : 'depo')}${s ? ' · ' + esc(s.plate) : ''}
+    ${p.docReturn ? `<br><small class="late-t">${ic('uyari')}Evrak geri gönderildi: ${esc(p.docReturn.reason)} (${esc(p.docReturn.who)})</small>` : ''}</div>
+    <button class="btn cta" onclick="driverDoc(${J(p.shipId)},${J(p.id)})">${ic('kamera')}Evrak işle</button></div>`; }).join('')}</div>`;
+}
+function driverDoc(sid, pid) {
+  const p = pickupBy(pid); ui.doc = { sid, pid, pages: (ui.doc && ui.doc.pid === pid ? ui.doc.pages : []), docNo: (ui.doc && ui.doc.pid === pid ? ui.doc.docNo : ''), note: (ui.doc && ui.doc.pid === pid ? ui.doc.note : '') };
+  const D = ui.doc;
+  openModal(`<div class="card-h"><div><h2>${ic('rapor-pdf')}Teslim evrakı · ${esc(p.no)}</h2><small>${esc(p.customer)} → ${esc(p.dest === 'ADRES' ? p.destName || 'varış adresi' : 'depo')}</small></div><button class="btn" onclick="closeModal()">Sonra</button></div>
+  ${p.docReturn ? `<div class="flash warn">${ic('uyari')}Evrak geri gönderildi: ${esc(p.docReturn.reason)}</div>` : ''}
+  <p class="muted" style="margin-top:0">İmzalı irsaliye / teslim belgesinin okunaklı fotoğrafını çekin (en çok 4 sayfa).</p>
+  <div class="row" style="gap:8px;flex-wrap:wrap">${D.pages.map((u, i) => `<div style="position:relative"><img src="${u}" alt="Sayfa ${i + 1}" style="height:110px;border-radius:8px;border:1px solid var(--line)"><button class="btn sm ghost" style="position:absolute;top:4px;right:4px" title="Kaldır" onclick="ui.doc.pages.splice(${i},1);driverDoc(${J(sid)},${J(pid)})">${ic('kapat')}</button></div>`).join('')}
+    ${D.pages.length < 4 ? `<button class="btn" onclick="pickPhoto(d=>{ui.doc.pages.push(d);driverDoc(${J(sid)},${J(pid)})})">${ic('kamera')}${D.pages.length ? 'Sayfa ekle' : 'Fotoğraf çek'}</button>${st.demo ? `<button class="btn sm ghost" onclick="ui.doc.pages.push(demoPhoto(${J('TESLİM EVRAKI\n' + p.no)}));driverDoc(${J(sid)},${J(pid)})">Demo fotoğraf</button>` : ''}` : ''}</div>
+  <div class="grid g2" style="margin-top:12px"><div><label>Belge no (irsaliye / CMR)</label><input maxlength="40" value="${esc(D.docNo)}" oninput="ui.doc.docNo=this.value"></div>
+    <div><label>Not (teslim alan, eksik vb.)</label><input maxlength="300" value="${esc(D.note)}" oninput="ui.doc.note=this.value"></div></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn cta lg" ${D.pages.length ? '' : 'disabled'} onclick="sendDoc()">${ic('tamam')}Evrakı kaydet · işi tamamla</button></div>`);
+}
+async function sendDoc() {
+  const D = ui.doc; if (!D || !D.pages.length) return toast('⚠ İmzalı teslim belgesinin fotoğrafını ekleyin.');
+  const f = await dAct(D.sid, 'podoc', { pid: D.pid, photos: D.pages, docNo: D.docNo, note: D.note });
+  if (f && f.type !== 'err') { ui.doc = null; closeModal(); }
 }
 function driverDeliver(id, no) { const note = prompt(`${no} teslim edildi olarak kaydedilecek.\nNot (teslim alan kişi, eksik vb. · isteğe bağlı):`, ''); if (note !== null) dAct(id, 'deliver', { no, note }); }
 function driverPickup(id, pid) {
@@ -619,7 +733,7 @@ function distReport(all) {
   const timed = od.filter(o => o.exactTime || o.windowEnd), onTime = timed.filter(o => { const due = o.exactTime ? YE.hm(o.exactTime) + 15 : YE.hm(o.windowEnd); return tm(o.delivered.t) <= due; });
   const urg = timed.filter(o => o.priority === 'ACIL'), urgOk = urg.filter(o => onTime.includes(o));
   const dur = all.filter(s => s.times.departed && s.times.emptied).map(s => mins(s.times.departed, s.times.emptied));
-  const done = pk.filter(p => ['ALINDI', 'TESLIM'].includes(p.status)).length, wait = pk.filter(p => p.status === 'BEKLIYOR').length;
+  const done = pk.filter(p => ['ALINDI', 'TESLIM', 'TAMAMLANDI', 'KAPANDI'].includes(p.status)).length, wait = pk.filter(p => p.status === 'BEKLIYOR').length;
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
   return `<div class="card"><div class="card-h"><h2>${ic('rota')}Dağıtım ve Alım</h2><span class="muted">Teslim saatleri cihaz saatiyle karşılaştırılır</span></div>
   <div class="grid g4">

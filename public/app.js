@@ -5,8 +5,8 @@ const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, g
 const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır', 'Dağıtım'];
 const STEPIC = ['kamyon', 'barkod-okut', 'forklift', 'kantar', 'muhur', 'sevk-tamam', 'rota'];
 const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6, YOLDA: 6, BOS: 7 };
-const ROLE = { ofis: 'Ofis', yuklemeci: 'Yüklemeci', forklift: 'Forklift Operatörü', sofor: 'Şoför' };
-const TABS = { sofor: [['rota', 'Rotam'], ['yardim', 'Nasıl kullanılır?']], ofis: [['ofis', 'Ofis Paneli'], ['dagitim', 'Dağıtım ve Alım'], ['rapor', 'Raporlar'], ['yardim', 'Nasıl kullanılır?']], yuklemeci: [['gorev', 'Görevlerim'], ['yardim', 'Nasıl kullanılır?']], forklift: [['forklift', 'Forklift Ekranı'], ['yardim', 'Nasıl kullanılır?']] };
+const ROLE = { ofis: 'Ofis', mt: 'Müşteri Temsilcisi', yuklemeci: 'Yüklemeci', forklift: 'Forklift Operatörü', sofor: 'Şoför' };
+const TABS = { sofor: [['rota', 'Rotam'], ['yardim', 'Nasıl kullanılır?']], ofis: [['ofis', 'Ofis Paneli'], ['dagitim', 'Dağıtım ve Alım'], ['rapor', 'Raporlar'], ['yardim', 'Nasıl kullanılır?']], yuklemeci: [['gorev', 'Görevlerim'], ['yardim', 'Nasıl kullanılır?']], forklift: [['forklift', 'Forklift Ekranı'], ['yardim', 'Nasıl kullanılır?']], mt: [['mt', 'İşlerim'], ['yardim', 'Nasıl kullanılır?']] };
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -196,7 +196,7 @@ async function showLogin() {
   $('#app').dataset.view = 'login';
   let users = [];
   try { users = await (await fetch('/api/login-users')).json(); } catch (e) {}
-  const groups = ['ofis', 'yuklemeci', 'forklift', 'sofor'].map(r => [r, users.filter(u => u.role === r)]).filter(g => g[1].length);
+  const groups = ['ofis', 'mt', 'yuklemeci', 'forklift', 'sofor'].map(r => [r, users.filter(u => u.role === r)]).filter(g => g[1].length);
   $('#app').innerHTML = `<section class="login-hero"><div class="login-grid">
     <div>
       <div class="logo" style="margin-bottom:28px"><img class="logo-mark" src="logo-192.png" alt="yo² logosu" style="width:56px;height:56px;border-radius:8px"><div><b style="color:#fff">yoyo</b><small style="color:#cfcde6">Yükleme &amp; Operasyon</small></div></div>
@@ -245,7 +245,8 @@ function homeGuide(inApp) {
     ['talimat', 'Ofis', 'Aracı atar, siparişleri ve ürün kartlarını girer, yüklemeyi canlı izler.', ['Araç, plaka, yüklemeci ve mühür numarasını atar', 'Siparişleri elle ya da Excel/CSV ile ekler', 'Sahadan gelen sorunlara karar verir', 'Teslim raporunu ve Excel dökümünü alır']],
     ['barkod-okut', 'Yüklemeci', 'Telefonundan kendi görevini görür ve aracı baştan sona kapatır.', ['Hazırlık alanındaki tüm yükleri okutur', '“Yükler Burada” onayını verir', 'İstenen aşamalarda fotoğraf çeker', 'Kantar ağırlığını ve mühür numarasını girer']],
     ['forklift', 'Forklift operatörü', 'Sıradaki yükün araçta nereye, hangi kata ve hangi yönde gideceğini görür.', ['Yükü okutarak yerleştirir', 'Sıra dışı yük ekranda engellenir', 'Kırılgan ve tehlikeli yük uyarılarını görür', 'Bağlantı koparsa okutmalar cihazda bekler']],
-    ['sofor', 'Şoför', 'Rotasını, duraklarını ve araçtaki yükü telefonundan izler.', ['Sıradaki durağı, tahmini saati ve yetkiliyi görür', 'Navigasyonu tek dokunuşla açar', 'Teslimat ve alımları onaylar, mühür değişimini kaydeder', 'Sorun ve değişiklik talebini ofise iletir']]
+    ['sofor', 'Şoför', 'Rotasını, duraklarını ve araçtaki yükü telefonundan izler.', ['Sıradaki durağı, tahmini saati ve yetkiliyi görür', 'Navigasyonu tek dokunuşla açar', 'Teslimat ve alımları onaylar, mühür değişimini kaydeder', 'Sorun ve değişiklik talebini ofise iletir', 'MT işlerinde teslimden sonra imzalı evrakın fotoğrafını çeker']],
+    ['kayit', 'Müşteri temsilcisi', 'Müşteri işini açar, durumunu izler ve teslim evrakını kontrol ederek kapatır.', ['Yük tipini (palet, varil, koli, IBC…), adedi, ölçüyü ve ağırlığı girer', 'Çıkış (müşteri adresi ya da depo) ve varış yerini seçer', 'Parsiyel (toplama) ya da komple araç ister', 'Şoför evrakı işleyince iş Tamamlandı olur; evrak kontrolüyle Kapandı']]
   ];
   const steps = [
     ['kamyon', 'Araç ataması', 'Ofis', 'Plaka, araç tipi, yüklemeci, mühür numarası ve siparişler girilir. Sistem yükleme planını hemen önizler; isterseniz sürücü, rampa randevusu ve belge bilgileri de eklenir.'],
@@ -527,7 +528,7 @@ function render() {
   $('#head').hidden = false;
   $('#meName').textContent = `${st.me.name} · ${ROLE[st.me.role]}`;
   $('#tabs').innerHTML = TABS[st.me.role].map(([k, n]) => `<button class="${ui.tab === k ? 'on' : ''}" onclick="go('${k}')">${n}</button>`).join('');
-  $('#app').innerHTML = pageHead() + ({ ofis: vOffice, dagitim: vDispatch, rota: vDriver, rapor: vReport, gorev: vLoader, forklift: vForklift, yardim: () => homeGuide(true) })[ui.tab]();
+  $('#app').innerHTML = pageHead() + ({ ofis: vOffice, dagitim: vDispatch, rota: vDriver, rapor: vReport, gorev: vLoader, forklift: vForklift, mt: vMT, yardim: () => homeGuide(true) })[ui.tab]();
   mapMount();
   $('#app').dataset.view = ui.tab;
   const si = $('#scanIn'); if (si && !matchMedia('(pointer:coarse)').matches) si.focus();
@@ -555,6 +556,8 @@ function pageHead() {
     yardim: ['Nasıl kullanılır?', `<span class="hl">Adım adım</span> YOYO ile sevkiyat`, 'Kim ne yapar, bir araç nasıl yüklenir ve sevke hazırlanır, hepsi bu sayfada.'],
     dagitim: ['Dağıtım ve alım', (st.pickups || []).some(p => p.status === 'BEKLIYOR') ? `<span class="hl">${st.pickups.filter(p => p.status === 'BEKLIYOR').length} alım</span> araç bekliyor` : `<span class="hl">${sh.filter(s => s.status === 'YOLDA').length} araç</span> dağıtımda`, 'Rota, teslim sırası, alım talepleri ve şoför bildirimleri. Güvenlik ve kapasite kuralları her zaman önce gelir.'],
     rota: sh.some(s => ['SEVK', 'YOLDA'].includes(s.status)) ? ['Rotam', `Merhaba ${esc(first)}, <span class="hl">rotanız</span> hazır`, 'Durakları sırayla izleyin; teslim ve alımları buradan onaylayın.'] : ['Rotam', `Merhaba ${esc(first)}, şu an <span class="hl">aktif rota</span> yok`, 'Ofis size araç atadığında ve araç sevke hazır olduğunda rotanız burada görünür.'],
+    mt: (() => { const my = (st.pickups || []).filter(p => p.mtId === st.me.id), chk = my.filter(p => p.status === 'TAMAMLANDI').length;
+      return ['Müşteri temsilcisi', chk ? `<span class="hl">${chk} iş</span> evrak kontrolü bekliyor` : `Merhaba ${esc(first)}, <span class="hl">${my.filter(p => !['KAPANDI', 'IPTAL'].includes(p.status)).length} açık iş</span>`, 'Yük tipi, ölçü, ağırlık, çıkış ve varış yeriyle iş açın; şoför teslim evrakını işleyince iş tamamlanır, evrak kontrolüyle kapanır.']; })(),
     forklift: ['Forklift ekranı', loading ? `<span class="hl">${loading} araç</span> yükleniyor` : 'Yükleme <span class="hl">bekleniyor</span>', 'Sıradaki yükü okutun; yeri, katı ve yönü ekranda.']
   }[ui.tab];
   return `<div class="page-head"><span class="eyebrow">${H[0]}</span><h1>${H[1]}</h1><p>${H[2]}</p></div>${ui.tab === 'gorev' || ui.tab === 'forklift' ? offlineBanner() : ''}`;
@@ -849,7 +852,7 @@ function settingsCards() {
     </tbody></table></div>
     <form class="grid g4" style="margin-top:12px" onsubmit="event.preventDefault();addUser(this)">
       <div><label>Ad soyad</label><input name="name" required></div>
-      <div><label>Rol</label><select name="role"><option value="yuklemeci">Yüklemeci</option><option value="forklift">Forklift Operatörü</option><option value="sofor">Şoför</option><option value="ofis">Ofis</option></select></div>
+      <div><label>Rol</label><select name="role"><option value="yuklemeci">Yüklemeci</option><option value="forklift">Forklift Operatörü</option><option value="sofor">Şoför</option><option value="ofis">Ofis</option><option value="mt">Müşteri Temsilcisi</option></select></div>
       <div><label>PIN (4–8 rakam)</label><input name="pin" inputmode="numeric" pattern="\\d{4,8}" required></div>
       <div style="display:flex;align-items:flex-end"><button class="btn cta">${ic('arti')}Personel ekle</button></div>
     </form>
