@@ -1452,6 +1452,7 @@ window.YOYO_EN = {
 "Çok duraklı teslimat": "Multi-stop delivery",
 "Çok duraklı teslimat: {0} durak. Son durağın yükü kabin tarafına, ilk durağınki kapı tarafına yüklendi (LIFO); farklı durakların yükleri üst üste konmadı.": "Multi-stop delivery: {0} stops. The last stop's load was placed at the cab end and the first stop's at the door end (LIFO); loads for different stops were not stacked.",
 "Çok fazla hatalı deneme. 10 dakika sonra tekrar deneyin.": "Too many failed attempts. Try again in 10 minutes.",
+"Çok fazla hatalı deneme. Daha sonra tekrar deneyin ya da ofisten PIN’inizin yenilenmesini isteyin.": "Too many failed attempts. Try again later or ask the office to reset your PIN.",
 "Çıkarılan": "Removed",
 "Çıkarılan birim": "Removed unit",
 "Çıkarılan birimler:": "Removed units:",
