@@ -147,6 +147,9 @@ ICONS = {
         '<path d="M12 16.5h.01"/>']),
     'kapat': ('Kapat', ['<path d="M18 6 6 18M6 6l12 12"/>']),
     'ileri': ('İleri', ['<path d="m9 18 6-6-6-6"/>']),
+    'arti': ('Ekle', ['<path d="M12 5v14M5 12h14"/>']),
+    'menu': ('Diğer işlemler', ['<circle cx="5" cy="12" r="1"/>', '<circle cx="12" cy="12" r="1"/>', '<circle cx="19" cy="12" r="1"/>']),
+    'indir': ('İndir', ['<path d="M12 4v11"/>', '<path d="m7 10 5 5 5-5"/>', '<path d="M4 19.5h16"/>']),
 }
 
 ATT = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
