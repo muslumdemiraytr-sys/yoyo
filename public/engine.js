@@ -5,7 +5,10 @@
     kamyon:   { name: 'Kamyon · 7,2 m',   L: 720,  W: 245, H: 250, max: 10000, tare: 7500 },
     kamyonet: { name: 'Kamyonet · 4,2 m', L: 420,  W: 210, H: 220, max: 3000,  tare: 2800 }
   };
-  const STATUS = { ATANDI: 'Atandı', HAZIR: 'Yükler Doğrulandı', YUKLENIYOR: 'Yükleniyor', YUKLENDI: 'Kantar Bekliyor', TARTILDI: 'Mühür Bekliyor', SEVK: 'Sevke Hazır' };
+  const STATUS = { ATANDI: 'Atandı', HAZIR: 'Yükler Doğrulandı', YUKLENIYOR: 'Yükleniyor', YUKLENDI: 'Kantar Bekliyor', TARTILDI: 'Mühür Bekliyor', SEVK: 'Sevke Hazır', YOLDA: 'Dağıtımda', BOS: 'Boşaltıldı · Beklemede' };
+  // Depodaki iş bitmiş araçlar (sevke hazır, dağıtımda, boşaltılıp beklemede): plaka yeni göreve atanabilir
+  const DONE = ['SEVK', 'YOLDA', 'BOS'];
+  const isDone = s => DONE.includes(typeof s === 'string' ? s : s.status);
   const PHOTO_STAGES = [
     { id: 'bos',  name: 'Boş araç (yükleme öncesi)', at: 0 },
     { id: 'yari', name: 'Yüklemenin yarısı', at: 0.5 },
@@ -222,12 +225,16 @@
     { k: 'contactName', g: 'teslim', l: 'Teslim alacak kişi', max: 60, priv: true },
     { k: 'contactPhone', g: 'teslim', l: 'Teslim alacak kişinin telefonu', t: 'tel', max: 20, priv: true },
     { k: 'stopSeq', g: 'teslim', l: 'Teslim sırası (durak no)', t: 'num', field: true },
+    { k: 'lat', g: 'teslim', l: 'Konum · enlem', ph: '38.4237', t: 'num', dp: 6, field: true },
+    { k: 'lng', g: 'teslim', l: 'Konum · boylam', ph: '27.1428', t: 'num', dp: 6, field: true },
 
     { k: 'requestedShipDate', g: 'zaman', l: 'İstenen sevk tarihi', t: 'date' },
     { k: 'deliveryDate', g: 'zaman', l: 'İstenen teslim tarihi', t: 'date', field: true },
     { k: 'windowStart', g: 'zaman', l: 'Teslim penceresi başlangıcı', t: 'time' },
     { k: 'windowEnd', g: 'zaman', l: 'Teslim penceresi bitişi', t: 'time' },
     { k: 'deliveryAppt', g: 'zaman', l: 'Alıcıda boşaltma randevusu gerekli', t: 'bool' },
+    { k: 'exactTime', g: 'zaman', l: 'Kesin teslim saati', t: 'time', field: true },
+    { k: 'serviceMin', g: 'zaman', l: 'Boşaltma süresi (dk)', t: 'num', field: true },
 
     { k: 'palletType', g: 'ozel', l: 'Palet tipi', t: 'sel', field: true },
     { k: 'maxPalletHeight', g: 'ozel', l: 'Azami palet yüksekliği (cm)', t: 'num', field: true },
@@ -385,7 +392,7 @@
       let v = src[f.k];
       if (f.t === 'bool') { if (v === true || v === 'true' || v === 'on') o[f.k] = true; continue; }
       if (v == null || v === '') continue;
-      if (f.t === 'num') { v = trNum(v); if (Number.isFinite(v)) o[f.k] = Math.round(v * 100) / 100; continue; }
+      if (f.t === 'num') { v = trNum(v); const m = Math.pow(10, f.dp || 2); if (Number.isFinite(v)) o[f.k] = Math.round(v * m) / m; continue; }
       v = String(v).trim().slice(0, f.max || 40);
       if (f.t === 'sel' && !SEL[f.k][v]) continue;
       if (f.t === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) continue;
@@ -413,6 +420,11 @@
       if (o.postcode && (o.country || 'TR') === 'TR' && !/^(0[1-9]|[1-7]\d|8[01])\d{3}$/.test(o.postcode)) e.push(n + 'posta kodu 5 hane olmalı ve il koduyla (01–81) başlamalı.');
       if (o.contactPhone && !/^(\+?90|0)?5\d{9}$|^(\+?90|0)?[2-4]\d{9}$/.test(digits(o.contactPhone)) && !/^\+\d{10,15}$/.test(o.contactPhone.replace(/[\s()-]/g, ''))) e.push(n + 'teslim alacak kişinin telefonu geçersiz.');
       if (o.windowStart && o.windowEnd && o.windowEnd <= o.windowStart) e.push(n + 'teslim penceresinin bitişi başlangıcından sonra olmalı.');
+      if ((o.lat == null) !== (o.lng == null)) e.push(n + 'konum için enlem ve boylamın ikisini de girin.');
+      else if (o.lat != null && !(o.lat >= -90 && o.lat <= 90 && o.lng >= -180 && o.lng <= 180)) e.push(n + 'konum geçersiz (enlem −90…90, boylam −180…180).');
+      if (o.serviceMin != null && !(o.serviceMin >= 1 && o.serviceMin <= 600)) e.push(n + 'boşaltma süresi 1–600 dakika arası olmalı.');
+      if (o.exactTime && ((o.windowStart && o.exactTime < o.windowStart) || (o.windowEnd && o.exactTime > o.windowEnd))) w.push(n + 'kesin teslim saati teslim penceresinin dışında.');
+      if (o.priority === 'ACIL' && !o.exactTime && !o.windowEnd) w.push(n + 'acil siparişte kesin teslim saati ya da pencere bitişi girilirse rota buna göre önceliklendirilir.');
       if (o.requestedShipDate && o.deliveryDate && o.requestedShipDate > o.deliveryDate) e.push(n + 'istenen sevk tarihi teslim tarihinden sonra olamaz.');
       if (o.goodsValue != null && o.goodsValue < 0 || o.codAmount != null && o.codAmount < 0) e.push(n + 'tutarlar eksi olamaz.');
       if ((o.goodsValue || o.codAmount) && !o.currency) e.push(n + 'tutar girildi; para birimini seçin.');
@@ -548,7 +560,174 @@
   // Paletteki toplam adet (Ti × Hi × koli içi)
   const palletQty = p => p.casesPerLayer && p.layersPerPallet ? p.casesPerLayer * p.layersPerPallet * (p.unitsPerCase || 1) : null;
 
-  const E = { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE,
+  /* ---- Rota planlama ve yük alımı (V2) ----
+     Mesafe: iki nokta arası kuş uçuşu (haversine) × yol katsayısı; süre: ortalama hız. Canlı trafik verisi kullanılmaz.
+     Öncelik sırası: (1) kapasite ve alım→teslim sırası (ihlal varsa rota geçersiz), (2) acil / yüksek öncelikli
+     siparişin kesin saatine ve penceresine yetişmek, (3) toplam yol. Teslim sırası yükleme planına (makePlan)
+     aktarılır; ağırlık, istif, kırılganlık ve ADR kuralları makePlan'de yine önce gelir — acil sipariş bunları delmez. */
+  const ROUTE_DEF = { speed: 45, roadFactor: 1.3, service: 20, returnDepot: true };
+  const PRIO_W = { ACIL: 100, YUKSEK: 10, NORMAL: 1 };
+  const hasLoc = o => !!o && Number.isFinite(o.lat) && Number.isFinite(o.lng);
+  const hav = (a, b) => {
+    const r = Math.PI / 180, dLa = (b.lat - a.lat) * r, dLo = (b.lng - a.lng) * r;
+    const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) ** 2;
+    return 12742 * Math.asin(Math.min(1, Math.sqrt(x)));
+  };
+  const hm = t => { const m = /(?:^|T)(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
+  const hhmm = m => { if (m == null) return '—'; const r = Math.round(m); return String(Math.floor(r / 60) % 24).padStart(2, '0') + ':' + String(r % 60).padStart(2, '0') + (r >= 1440 ? ' (+1)' : ''); };
+  // İstanbul saatiyle günün dakikası (sunucu UTC'de çalışsa da aynı sonuç)
+  const trNow = () => hm(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()));
+  const DRIVER_REQ = { gecikme: 'Gecikme / trafik', adres: 'Adres bulunamadı', musteri: 'Müşteri yok / teslim alınmadı', hasar: 'Hasar / eksik yük', sira: 'Sıra değişikliği isteği', arac: 'Araç arızası', diger: 'Diğer' };
+  const PICKUP_STATUS = { BEKLIYOR: 'Araç bekliyor', ATANDI: 'Araca atandı', ALINDI: 'Alındı · araçta', TESLIM: 'Teslim edildi', IPTAL: 'İptal' };
+
+  // Birim / alım yükü: kg, hacim (m³), taban alanı (m²)
+  function unitLoads(s, products) {
+    const P = id => products.find(p => p.id === id) || { l: 0, w: 0, h: 0, kg: 0 };
+    const plan = s.plan || makePlan(s.units, products, s.vtype, s.orders), fl = new Map();
+    (plan.stacks || []).forEach(st => st.codes.forEach(c => fl.set(c, st.dl * st.dw / 1e4 / st.codes.length)));
+    const m = new Map();
+    live(s).forEach(u => { const p = P(u.pid); m.set(u.code, { order: u.order, kg: p.kg, m3: p.l * p.w * p.h / 1e6, fl: fl.has(u.code) ? fl.get(u.code) : p.l * p.w / 1e4 }); });
+    return m;
+  }
+  function pickupLoad(p, vt) {
+    const q = +p.qty || 0, layers = p.stack && p.h ? Math.max(1, Math.floor(vt.H / p.h)) : 1;
+    return { kg: q * (+p.kg || 0), m3: q * p.l * p.w * p.h / 1e6, fl: Math.ceil(q / layers) * p.l * p.w / 1e4 };
+  }
+  function pickupStops(p, vt, cfg) {
+    const ld = pickupLoad(p, vt), pr = p.priority || 'NORMAL';
+    const a = { id: 'P:' + p.id, kind: 'P', ref: p.id, label: p.customer || p.no, lat: p.lat, lng: p.lng, prio: pr, ws: hm(p.readyAt), we: hm(p.until), at: null,
+      service: p.serviceMin || cfg.service, dkg: ld.kg, dm3: ld.m3, dfl: ld.fl };
+    const out = [a];
+    if (p.dest === 'ADRES' && hasLoc({ lat: p.dlat, lng: p.dlng })) out.push({ id: 'X:' + p.id, kind: 'X', ref: p.id, label: p.destName || p.no, lat: p.dlat, lng: p.dlng, prio: pr,
+      ws: null, we: hm(p.dUntil), at: null, service: p.serviceMin || cfg.service, dkg: -ld.kg, dm3: -ld.m3, dfl: -ld.fl, after: a.id });
+    return out;
+  }
+  // Aracın kalan durakları ve başlangıç yükü
+  function shipStops(s, products, pickups, cfg) {
+    const vt = VT[s.vtype], ul = unitLoads(s, products), info = s.info || {};
+    const load = { kg: 0, m3: 0, fl: 0 }, stops = [], noLoc = [];
+    for (const o of s.orders) {
+      if (o.delivered) continue;
+      const l = { kg: 0, m3: 0, fl: 0 };
+      ul.forEach(x => { if (x.order === o.no) { l.kg += x.kg; l.m3 += x.m3; l.fl += x.fl; } });
+      load.kg += l.kg; load.m3 += l.m3; load.fl += l.fl;
+      if (!hasLoc(o)) { noLoc.push(o.no); continue; }
+      stops.push({ id: 'O:' + o.no, kind: 'D', ref: o.no, label: o.shipToName || o.customer || o.no, lat: o.lat, lng: o.lng, prio: o.priority || info.priority || 'NORMAL',
+        ws: hm(o.windowStart), we: hm(o.windowEnd), at: hm(o.exactTime), service: o.serviceMin || cfg.service, dkg: -l.kg, dm3: -l.m3, dfl: -l.fl });
+    }
+    for (const p of (pickups || []).filter(p => p.shipId === s.id)) {
+      if (p.status === 'ATANDI') stops.push(...pickupStops(p, vt, cfg));
+      else if (p.status === 'ALINDI') {
+        const ld = pickupLoad(p, vt); load.kg += ld.kg; load.m3 += ld.m3; load.fl += ld.fl;
+        const x = pickupStops(p, vt, cfg)[1]; if (x) { delete x.after; stops.push(x); }
+      }
+    }
+    return { stops, noLoc, load, cap: { kg: vt.max, m3: vt.L * vt.W * vt.H / 1e6, fl: vt.L * vt.W / 1e4 } };
+  }
+  function evalRoute(seq, ctx) {
+    const c = ctx.cfg, legs = [], seen = new Set();
+    let t = ctx.start, pos = ctx.from, km = 0, kg = ctx.load.kg, m3 = ctx.load.m3, fl = ctx.load.fl, pen = 0, bad = 0, over = null, prec = null;
+    for (const s of seq) {
+      const d = pos ? hav(pos, s) * c.roadFactor : 0; km += d; t += d / c.speed * 60;
+      const open = s.ws != null ? s.ws : s.at != null ? s.at - 15 : null, wait = open != null && t < open ? open - t : 0;
+      t += wait;
+      const arr = t, due = s.at != null ? s.at + 15 : s.we, late = due != null && arr > due ? arr - due : 0, w = PRIO_W[s.prio] || 1;
+      pen += late * w * 3 + arr * w * 0.02 + wait * 0.05;
+      if (s.after && !seen.has(s.after)) { bad++; prec = prec || s; }
+      t += s.service; kg += s.dkg; m3 += s.dm3; fl += s.dfl;
+      if (kg > ctx.cap.kg + 1e-6 || m3 > ctx.cap.m3 + 1e-6 || fl > ctx.cap.fl + 1e-6) { bad++; over = over || { s, kg, m3, fl }; }
+      seen.add(s.id);
+      legs.push({ id: s.id, km: d, arr, wait, late, due, dep: t, kg: Math.max(0, kg), m3: Math.max(0, m3), fl: Math.max(0, fl) });
+      pos = s;
+    }
+    const back = c.returnDepot && ctx.depot && pos && seq.length ? hav(pos, ctx.depot) * c.roadFactor : 0;
+    return { legs, km: km + back, back, end: t + back / c.speed * 60, cost: bad * 1e7 + km + back + pen, bad, over, prec };
+  }
+  function optimize(stops, ctx) {
+    const due = s => s.at != null ? s.at : s.we != null ? s.we : 3000;
+    let seq = stops.slice().sort((a, b) => (PRIO_W[b.prio] || 1) - (PRIO_W[a.prio] || 1) || due(a) - due(b) || (ctx.from ? hav(ctx.from, a) - hav(ctx.from, b) : 0));
+    seq.filter(x => x.after).forEach(x => { const i = seq.indexOf(x), j = seq.findIndex(y => y.id === x.after); if (j > i) { seq.splice(i, 1); seq.splice(j, 0, x); } });
+    if (seq.length < 2) return seq;
+    let best = evalRoute(seq, ctx), imp = true, it = 0;
+    while (imp && it++ < 50) {
+      imp = false;
+      for (let i = 0; i < seq.length; i++) for (let j = 0; j < seq.length; j++) {
+        if (i === j) continue;
+        const t = seq.slice(), x = t.splice(i, 1)[0]; t.splice(j, 0, x);
+        const r = evalRoute(t, ctx); if (r.cost < best.cost - 1e-6) { seq = t; best = r; imp = true; }
+      }
+      for (let i = 0; i < seq.length - 1; i++) for (let j = i + 2; j < seq.length; j++) {
+        const t = seq.slice(0, i).concat(seq.slice(i, j + 1).reverse(), seq.slice(j + 1));
+        const r = evalRoute(t, ctx); if (r.cost < best.cost - 1e-6) { seq = t; best = r; imp = true; }
+      }
+    }
+    return seq;
+  }
+  // Yeni durağı mevcut sırayı bozmadan en ucuz yere ekler (sürücünün planı gereksiz yere değişmez)
+  function insertBest(seq, x, ctx) {
+    let best = null, bc = Infinity;
+    for (let i = 0; i <= seq.length; i++) { const t = seq.slice(0, i).concat([x], seq.slice(i)), c = evalRoute(t, ctx).cost; if (c < bc) { bc = c; best = t; } }
+    return best;
+  }
+  function routeFor(s, products, pickups, settings, opts) {
+    opts = opts || {}; settings = settings || {};
+    const cfg = Object.assign({}, ROUTE_DEF, settings.route), depot = hasLoc(settings.depot) ? settings.depot : null;
+    const b = shipStops(s, products, pickups, cfg), info = s.info || {};
+    const from = (s.status === 'YOLDA' && hasLoc(s.pos)) ? s.pos : depot;
+    const start = opts.start != null ? opts.start : (s.status === 'YOLDA' || !hm(info.plannedDeparture) ? trNow() : Math.max(hm(info.plannedDeparture), 0));
+    const ctx = { depot, from, start, cap: b.cap, load: b.load, cfg };
+    const known = (s.route && s.route.seq) || [];
+    let seq;
+    if (opts.optimize || !known.length) seq = optimize(b.stops, ctx);
+    else {
+      seq = known.map(id => b.stops.find(x => x.id === id)).filter(Boolean);
+      b.stops.filter(x => !known.includes(x.id)).forEach(x => { seq = insertBest(seq, x, ctx); });
+    }
+    (opts.extra || []).forEach(x => { seq = insertBest(seq, x, ctx); });
+    const r = evalRoute(seq, ctx), warnings = [], PL = { ACIL: 'acil', YUKSEK: 'yüksek öncelikli' };
+    if (!depot && !hasLoc(s.pos)) warnings.push('Depo konumu girilmedi; mesafe ilk duraktan itibaren hesaplanır (Dağıtım → Depo ve rota ayarları).');
+    seq.forEach((x, i) => {
+      const l = r.legs[i];
+      if (l.late > 0.5) warnings.push(PL[x.prio]
+        ? `${x.label}: ${PL[x.prio]} teslim saatine yetişilemiyor — tahmini varış ${hhmm(l.arr)}, son saat ${hhmm(l.due)} (${Math.round(l.late)} dk gecikme). Ayrı araç, müşteriyle yeni saat ya da sıranın elle değiştirilmesi gerekir; güvenlik ve kapasite kuralları gevşetilmez.`
+        : `${x.label}: teslim penceresi dışında varış (${hhmm(l.arr)}, ${Math.round(l.late)} dk gecikme).`);
+    });
+    if (r.over) warnings.push(`${r.over.s.label} durağından sonra yük kapasiteyi aşıyor: ${fmt(r.over.kg)} / ${fmt(b.cap.kg)} kg, ${fmt(r.over.m3)} / ${fmt(b.cap.m3)} m³, taban ${fmt(r.over.fl)} / ${fmt(b.cap.fl)} m².`);
+    if (r.prec) warnings.push(`${r.prec.label}: alınan yük, alım noktasından önce teslim edilemez.`);
+    if (b.noLoc.length) warnings.push(`Konumu girilmemiş sipariş rotaya alınamadı: ${b.noLoc.join(', ')}. Sipariş bilgilerine enlem / boylam ekleyin.`);
+    return { seq, legs: r.legs, km: r.km, back: r.back, end: r.end, start, depot, from, bad: r.bad, warnings, noLoc: b.noLoc, cap: b.cap, load0: b.load };
+  }
+  // Alım talebini bir araca eklemeyi dener: kapasite (her duraktan sonra), uyumluluk, acil teslimatlara etkisi
+  function pickupFit(p, s, products, pickups, settings) {
+    const cfg = Object.assign({}, ROUTE_DEF, settings && settings.route), vt = VT[s.vtype], info = s.info || {}, why = [], notes = [];
+    const P = id => products.find(x => x.id === id) || {};
+    const ps = live(s).map(u => P(u.pid));
+    if (!hasLoc(p)) why.push('Alım noktasının konumu yok.');
+    if (p.adr && !info.vehicleAdr) why.push('Araçta ADR uygunluk belgesi işaretli değil; tehlikeli madde alınamaz.');
+    if (p.adr && ps.some(x => x.food)) why.push('Araçta gıda ürünü var; tehlikeli madde ile aynı araca alınmaz.');
+    if (p.food && ps.some(x => x.adr)) why.push('Araçta tehlikeli madde var; gıda yükü aynı araca alınmaz.');
+    if (p.cold && !info.tempControlled) why.push('Soğuk zincir yükü; araç sıcaklık kontrollü değil.');
+    if (+p.h > vt.H || Math.min(+p.l, +p.w) > vt.W) why.push('Yükün ölçüsü araç kasasına sığmıyor.');
+    if (why.length) return { ok: false, why, notes };
+    const base = routeFor(s, products, (pickups || []).filter(x => x.id !== p.id), settings);
+    const tmp = Object.assign({}, p, { shipId: s.id, status: 'ATANDI' });
+    const withP = routeFor(s, products, (pickups || []).filter(x => x.id !== p.id).concat([tmp]), settings);
+    if (withP.bad) why.push(withP.warnings.find(w => /kapasiteyi aşıyor|alınan yük/.test(w)) || 'Kapasite yetersiz.');
+    const lateUrgent = r => r.seq.filter((x, i) => x.prio === 'ACIL' && r.legs[i].late > 0.5).map(x => x.id);
+    const nb = lateUrgent(withP).filter(id => !lateUrgent(base).includes(id));
+    if (nb.length) why.push('Araçtaki acil teslimatı geciktirir: ' + nb.map(id => withP.seq.find(x => x.id === id).label).join(', ') + '.');
+    const i = withP.seq.findIndex(x => x.id === 'P:' + p.id), leg = withP.legs[i];
+    if (leg && leg.late > 0.5) notes.push(`Alım saatine ${Math.round(leg.late)} dk geç kalınır.`);
+    if (['SEVK', 'YOLDA'].includes(s.status)) notes.push('Araç mühürlü: alım noktasında mühür yetkili kişi tarafından açılır, yeni mühür takılır ve numarası kaydedilir.');
+    if (info.customsDecl || info.transitDoc) notes.push('Gümrüklü / transit yük: mühür değişimi gümrük yetkilisi gözetiminde yapılmalı.');
+    return { ok: !why.length, why, notes, addKm: withP.km - base.km, eta: leg ? leg.arr : null, stopNo: i + 1, route: withP };
+  }
+  function suggestPickup(p, shipments, products, pickups, settings) {
+    return shipments.filter(s => s.status !== 'BOS').map(s => Object.assign({ s }, pickupFit(p, s, products, pickups, settings)))
+      .sort((a, b) => (b.ok - a.ok) || ((a.addKm || 0) + (a.notes.length ? 3 : 0)) - ((b.addKm || 0) + (b.notes.length ? 3 : 0)));
+  }
+
+  const E = { VT, STATUS, DONE, isDone, ROUTE_DEF, PRIO_W, PICKUP_STATUS, DRIVER_REQ, hasLoc, hav, hm, hhmm, trNow, routeFor, pickupFit, suggestPickup, pickupLoad, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE,
     INFO_GROUPS, INFO_FIELDS, ORDER_GROUPS, ORDER_FIELDS, LINE_FIELDS, SEL, cleanInfo, cleanOrderInfo, cleanLineInfo, validateInfo, validateOrders, PRODUCT_GROUPS, PRODUCT_FIELDS, cleanProduct, validateProduct, gtinOk, palletQty, isoContainer, isTCKN, isVKN, isTRPlate };
   if (typeof module !== 'undefined' && module.exports) module.exports = E; else root.YE = E;
 })(this);

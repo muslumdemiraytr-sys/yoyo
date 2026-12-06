@@ -115,6 +115,30 @@ main{padding:28px 16px 80px}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .b-YUKLENDI,:root:not([data-theme="light"]) .b-TARTILDI{background:#1e2a55;color:#93acf5}}
 .b-SEVK{background:var(--ok-soft);color:var(--ok)}
 .b-off{background:var(--line);color:var(--muted)}
+.b-YOLDA{background:#e6edfb;color:#3c64c8}
+.b-BOS{background:var(--surface-2);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--lime)}
+:root[data-theme="dark"] .b-YOLDA{background:#1e2a55;color:#93acf5}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .b-YOLDA{background:#1e2a55;color:#93acf5}}
+/* ---------- Dağıtım (V2) ---------- */
+.t-acil{background:var(--coral);color:var(--coral-ink)}.t-yuksek{background:var(--warn-soft);color:var(--warn)}
+.map{height:360px;border-radius:var(--r-sm);border:1px solid var(--line);margin:4px 0 14px;overflow:hidden;background:var(--surface-2);z-index:0;position:relative}
+@media(max-width:560px){.map{height:280px}}
+.map .empty{padding:60px 16px}
+.mk{display:grid!important;place-items:center;border-radius:50%;background:var(--brand,#14103f);color:#fff;font:800 13px/1 Figtree,system-ui,sans-serif;border:2px solid #fff;box-shadow:0 2px 6px rgba(20,16,63,.35)}
+.mk-depo{background:#14103f;border-radius:8px}.mk-arac{background:#3c64c8}.mk-D{background:#14103f}.mk-P{background:#1b6f73}.mk-X{background:#5f5c7a}
+.mk-acil{box-shadow:0 0 0 4px #ff7a59,0 2px 6px rgba(20,16,63,.35)}
+.rnum{display:inline-grid;place-items:center;min-width:26px;height:26px;border-radius:50%;background:var(--ink);color:var(--surface);font-weight:800;font-size:12px}
+.rnum.k-P{background:var(--ok);color:var(--ok-ink)}.rnum.k-X{background:var(--muted);color:var(--surface)}.rnum.acil{box-shadow:0 0 0 3px var(--coral)}
+.route-tbl tr.late td{background:var(--err-soft)}
+.late-t{color:var(--err);font-weight:700}
+.stops{list-style:none;margin:0;padding:0}
+.stops li{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.stops li.now{background:var(--lime-soft);border-radius:var(--r-sm);padding:10px;border-bottom:0}
+.stops li.late small{color:var(--err)}
+.next-stop{border-left:6px solid var(--lime)}.next-stop.acil{border-left-color:var(--coral)}
+.ns-name{font-size:clamp(22px,4vw,30px);font-weight:800;line-height:1.15}
+.req{padding:10px 0;border-bottom:1px solid var(--line)}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:260px}
 .tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:4px;letter-spacing:.02em}
 .t-adr{background:#fde68a;color:#7c2d12}.t-cold{background:#dbeafe;color:#1e3a8a}tr.dim td{opacity:.55}.t-fr{background:var(--err-soft);color:var(--err)}.t-st{background:var(--ok-soft);color:var(--ok)}
 
@@ -278,6 +302,7 @@ textarea{resize:vertical}
 .hsec h2{font-size:clamp(24px,3.2vw,34px);line-height:1.2;letter-spacing:-.02em;margin:0 0 14px;max-width:760px}
 .hsec .lead{font-size:18px;color:var(--muted);max-width:760px;margin:0 0 22px}
 .hgrid{display:grid;gap:14px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.hgrid.h2c{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:820px){.hgrid{grid-template-columns:1fr}}
 .hcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:20px;box-shadow:var(--shadow)}
 .hcard b{display:block;font-size:17px;margin:0 0 4px;letter-spacing:-.01em}
@@ -489,6 +514,7 @@ tbody tr{transition:background-color .2s}
 <script src="i18n.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>
+<script src="dagitim.js"></script>
 <script src="import.js"></script>
 </body>
 </html>
