@@ -131,7 +131,7 @@ window.addEventListener('online', () => flushOffline());
 setInterval(() => { if (oqGet().length) flushOffline(); }, 15000);
 function offlineBanner() {
   const n = st ? oqGet().length : 0;
-  return n ? `<div class="flash warn wait">${ill('baglanti-yok', 120)}<div>${ic('bekliyor')} ${n} okutma cihazda bekliyor; bağlantı gelince otomatik gönderilecek. <button class="btn sm" onclick="flushOffline()">Şimdi dene</button></div></div>` : '';
+  return n ? `<div class="flash warn wait">${ill('baglanti-yok', 112)}<div>${ic('bekliyor')} ${n} okutma cihazda bekliyor; bağlantı gelince otomatik gönderilecek. <button class="btn sm" onclick="flushOffline()">Şimdi dene</button></div></div>` : '';
 }
 
 // Barkod okuyucular çok hızlı okutur: işlemleri sırayla gönder
@@ -166,6 +166,24 @@ function feedback(type) {
   } catch (e) {}
   if (type === 'err' && navigator.vibrate) navigator.vibrate(300);
 }
+// İşleniyor hâli: buton aynı genişlikte kalır, devre dışı olur ve küçük dönen ikon gösterir; ikinci basış yok sayılır
+// Kart başlığındaki ikincil işlemler: masaüstünde satır içi, dar ekranda "…" menüsü
+function moreToggle(b, open) {
+  const m = b.closest('.more'), on = open ?? !m.classList.contains('open');
+  document.querySelectorAll('.more.open').forEach(x => { if (x !== m) { x.classList.remove('open'); x.querySelector('.more-t').setAttribute('aria-expanded', 'false'); } });
+  m.classList.toggle('open', on); b.setAttribute('aria-expanded', String(on));
+  if (on) m.querySelector('.more-m .btn')?.focus();
+}
+document.addEventListener('click', e => { if (!e.target.closest('.more')) document.querySelectorAll('.more.open').forEach(m => moreToggle(m.querySelector('.more-t'), false)); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const m = document.querySelector('.more.open'); if (m) { const t = m.querySelector('.more-t'); moreToggle(t, false); t.focus(); } } });
+async function busy(btn, job) {
+  if (!btn) return job();
+  if (btn.classList.contains('is-busy')) return;
+  const w = btn.style.width; btn.style.width = btn.offsetWidth + 'px';
+  btn.classList.add('is-busy'); btn.disabled = true; btn.setAttribute('aria-busy', 'true');
+  try { return await job(); }
+  finally { btn.classList.remove('is-busy'); btn.disabled = false; btn.removeAttribute('aria-busy'); btn.style.width = w; }
+}
 function toast(m) { const d = document.createElement('div'); d.innerHTML = glyph(m); $('#toast').appendChild(d); setTimeout(() => d.remove(), 3500); }
 // Mesaj yalnızca ait olduğu araç ve aşamada gösterilir
 const flashHTML = s => ui.flash && (!ui.flash.status || (s && ui.flash.id === s.id && ui.flash.status === s.status)) ? `<div class="flash fx ${ui.flash.type}">${glyph(ui.flash.msg)}</div>` : '';
@@ -186,6 +204,11 @@ async function showLogin() {
       <h1>Depodan çıkan her araç <span class="lime rot" aria-live="off"><span class="rot-w">barkodla doğrulanır.</span></span></h1>
       <p>Ofis, yüklemeci ve forklift operatörü aynı canlı ekranda. Barkod doğrulama, akıllı yükleme planı, fotoğraf, kantar ve mühür kaydı tek akışta.</p>
       <div class="hero-links"><a class="btn sm" href="#nedir">YOYO nedir?</a><a class="btn sm" href="#nasil">Nasıl kullanılır?</a></div>
+      <ul class="hero-pts">
+        <li><span data-ic="barkod-okut"></span><div><b>Barkodla doğrula</b><small>Tüm yükler okutulmadan yükleme başlamaz.</small></div></li>
+        <li><span data-ic="plan-ustten"></span><div><b>Plana göre yükle</b><small>Forkliftçi her yükün yerini, katını ve yönünü görür.</small></div></li>
+        <li><span data-ic="muhur"></span><div><b>Kanıtla kapat</b><small>Fotoğraf, kantar ve mühür kayıt altında.</small></div></li>
+      </ul>
     </div>
     <div class="login-card">
     <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:16px"><h2 style="margin:0">Giriş yap</h2><button type="button" class="btn sm ghost" data-noi18n onclick="I18N.toggle()" title="Language / Dil">${window.I18N ? I18N.other : 'English'}</button></div>
@@ -193,25 +216,21 @@ async function showLogin() {
       <label for="lu">Personel</label>
       <select id="lu" name="u">${groups.map(([r, us]) => `<optgroup label="${ROLE[r]}">${us.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}</optgroup>`).join('')}</select>
       <label for="lp" style="margin-top:12px">PIN</label>
-      <input id="lp" name="p" class="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="32" required>
-      <div id="lerr"></div>
-      <button class="btn lg" style="margin-top:16px">Devam et</button>
+      <input id="lp" name="p" class="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="32" required aria-describedby="lerr" oninput="if(this.hasAttribute('aria-invalid')){this.removeAttribute('aria-invalid');$('#lerr').innerHTML=''}">
+      <div id="lerr" aria-live="polite"></div>
+      <button class="btn lg" style="margin-top:22px">Devam et</button>
     </form></div></div></section>
-    <div class="features">
-      <div><span class="ic">1</span><b>Barkodla doğrula</b><small>Tüm yükler okutulmadan yükleme başlamaz.</small></div>
-      <div><span class="ic">2</span><b>Plana göre yükle</b><small>Forkliftçi her yükün yerini, katını ve yönünü görür.</small></div>
-      <div><span class="ic">3</span><b>Kanıtla kapat</b><small>Fotoğraf, kantar ve mühür kayıt altında.</small></div>
-    </div>
     ${homeMarquee()}
     ${homeGuide(false)}`;
   homeMotion();
-  loadArt().then(() => { if ($('#app').dataset.view === 'login') document.querySelectorAll('.home [data-ic]').forEach(e => { e.innerHTML = ic(e.dataset.ic); }); });
+  loadArt().then(() => { if ($('#app').dataset.view === 'login') document.querySelectorAll('.home [data-ic], .hero-pts [data-ic], .hbadges [data-ic]').forEach(e => { e.innerHTML = ic(e.dataset.ic); }); });
   try { const last = localStorage.getItem('yoyo-last-user'); if (last && users.some(u => u.id === last)) $('#lu').value = last; } catch (e) {}
   $('#lp').focus();
 }
-async function login(f) {
+async function login(f) { return busy(f.querySelector('button.lg'), () => loginNow(f)); }
+async function loginNow(f) {
   const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: f.u.value, pin: f.p.value }) });
-  if (!r.ok) { const j = await r.json().catch(() => ({})); $('#lerr').innerHTML = `<div class="flash err" style="margin-top:12px">${esc(j.error || 'Giriş başarısız')}</div>`; f.p.value = ''; return; }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); f.p.setAttribute('aria-invalid', 'true'); $('#lerr').innerHTML = `<p class="ferr" role="alert">${ic('uyari')}<span>${esc(j.error || 'Giriş başarısız')}</span></p>`; f.p.value = ''; f.p.focus(); return; }
   try { localStorage.setItem('yoyo-last-user', f.u.value); } catch (e) {}
   ui = { tab: null, shipSel: null, flSel: null, flash: null, tmp: {}, draft: null, preview: null, draftErr: null };
   await start();
@@ -221,7 +240,7 @@ async function logout() { try { await api('POST', '/api/logout'); } catch (e) {}
 /* ---------- ana sayfa: YOYO nedir, nasıl kullanılır ---------- */
 // Girişten önce giriş ekranının altında, girişten sonra "Nasıl kullanılır?" sekmesinde gösterilir
 function homeGuide(inApp) {
-  const I = n => `<span class="hic" data-ic="${n}">${inApp ? ic(n) : ''}</span>`;
+  const I = n => `<span class="hic" data-ic="${n}">${inApp ? ic(n) : ''}</span>`, I2 = n => `<span data-ic="${n}">${inApp ? ic(n) : ''}</span>`;
   const roles = [
     ['talimat', 'Ofis', 'Aracı atar, siparişleri ve ürün kartlarını girer, yüklemeyi canlı izler.', ['Araç, plaka, yüklemeci ve mühür numarasını atar', 'Siparişleri elle ya da Excel/CSV ile ekler', 'Sahadan gelen sorunlara karar verir', 'Teslim raporunu ve Excel dökümünü alır']],
     ['barkod-okut', 'Yüklemeci', 'Telefonundan kendi görevini görür ve aracı baştan sona kapatır.', ['Hazırlık alanındaki tüm yükleri okutur', '“Yükler Burada” onayını verir', 'İstenen aşamalarda fotoğraf çeker', 'Kantar ağırlığını ve mühür numarasını girer']],
@@ -238,7 +257,7 @@ function homeGuide(inApp) {
   ];
   const start = [
     ['Ofis olarak giriş yapın', 'İlk girişte yönetici PIN’inizle girin ve PIN’inizi değiştirin.'],
-    ['Personeli ekleyin', 'Ofis Paneli → Personel ve Erişim: her yüklemeci ve forklift operatörü için ad, rol ve PIN.'],
+    ['Personeli ekleyin', 'Ofis Paneli → Ayarlar → Personel ve Erişim: her yüklemeci ve forklift operatörü için ad, rol ve PIN.'],
     ['Ürün kartlarını girin', 'Ölçü, ağırlık, istif ve ADR bilgileriyle tek tek ya da Excel/CSV şablonuyla toplu.'],
     ['İlk aracı atayın', 'Yeni Araç Ataması formunu doldurun; yüklemecinin telefonunda görev hemen görünür.'],
     ['Sahada telefonla kullanın', 'Personel kendi adı ve PIN’iyle girer. Telefonda “Ana ekrana ekle” ile uygulama gibi açılır.']
@@ -258,7 +277,7 @@ function homeGuide(inApp) {
     ['Kurulum gerekiyor mu?', 'Hayır. YOYO tarayıcıdan açılır; bilgisayar, tablet ve telefonda çalışır.'],
     ['İnternet koparsa ne olur?', 'Barkod okutmaları cihazda sıraya alınır ve bağlantı gelince aynı sırayla otomatik gönderilir. Fotoğraf, kantar ve mühür için bağlantı gerekir.'],
     ['Hangi barkodlar okunur?', 'GS1-128 (SSCC), EAN-13, ITF-14 ve Code 128 gibi yaygın barkodlar. El terminali her cihazda çalışır; telefon kamerası Android Chrome’da ve güvenli (HTTPS) bağlantıda çalışır.'],
-    ['PIN’imi unuttum, ne yapmalıyım?', 'Ofis yöneticisi Personel ve Erişim bölümünden size yeni PIN verebilir.'],
+    ['PIN’imi unuttum, ne yapmalıyım?', 'Ofis yöneticisi Ayarlar → Personel ve Erişim bölümünden size yeni PIN verebilir.'],
     ['Yanlış yük araca yüklenebilir mi?', 'Hayır. Araca ait olmayan, plan dışı ya da sırası gelmemiş yük ve yanlış mühür sunucuda reddedilir; her deneme kayda geçer.'],
     ['İngilizce kullanılabilir mi?', 'Evet. Üst çubuktaki EN / TR düğmesiyle dil değişir; Excel dökümü de seçili dilde alınır.']
   ];
@@ -268,10 +287,10 @@ function homeGuide(inApp) {
     <span class="eyebrow">YOYO nedir?</span>
     <h2>Depodan çıkan her aracın doğru, eksiksiz ve kanıtlı yüklenmesi</h2>
     <p class="lead">YOYO, depo ve sevkiyat ekipleri için web tabanlı bir yükleme ve operasyon platformudur. Ofis aracı atar, sistem yükleme planını hazırlar; sahada her yük barkodla doğrulanır ve araç fotoğraf, kantar ve mühür kaydıyla sevke çıkar. Kurulum gerekmez: telefon, tablet ve bilgisayar tarayıcısında çalışır.</p>
-    <div class="hgrid g3">
-      <div class="hcard">${I('dogru-yuk')}<b>Yanlış yük çıkmaz</b><small>Araca ait olmayan ya da eksik yük, yükleme başlamadan yakalanır.</small></div>
-      <div class="hcard">${I('doldurma')}<b>Araç doğru doldurulur</b><small>Ağırlık, istif, kırılganlık ve teslim sırasına göre plan hazırlanır.</small></div>
-      <div class="hcard">${I('kayit')}<b>Her adım kayıt altında</b><small>Kim, ne zaman, ne yaptı; fotoğraf, kantar ve mühürle birlikte raporlanır.</small></div>
+    <div class="hval">
+      <div>${I('dogru-yuk')}<b>Yanlış yük çıkmaz</b><small>Araca ait olmayan ya da eksik yük, yükleme başlamadan yakalanır.</small></div>
+      <div>${I('doldurma')}<b>Araç doğru doldurulur</b><small>Ağırlık, istif, kırılganlık ve teslim sırasına göre plan hazırlanır.</small></div>
+      <div>${I('kayit')}<b>Her adım kayıt altında</b><small>Kim, ne zaman, ne yaptı; fotoğraf, kantar ve mühürle birlikte raporlanır.</small></div>
     </div>
   </section>
   <section class="hsec">
@@ -285,21 +304,24 @@ function homeGuide(inApp) {
     <ol class="hsteps">${steps.map(([i, t, w, d], n) => `<li><span class="hnum">${n + 1}</span>${I(i)}<div><b>${t}</b><span class="hwho">${w}</span><p>${d}</p></div></li>`).join('')}</ol>
   </section>
   <section class="hsec">
+    <span class="eyebrow">Özellikler</span>
+    <h2>Sahada ihtiyaç duyulan her şey</h2>
+    <ul class="hfeat">${feats.map(([i, t, d]) => `<li>${I(i)}<div><b>${t}</b><small>${d}</small></div></li>`).join('')}</ul>
+  </section>
+  <div class="hpair">
+  <section class="hsec">
     <span class="eyebrow">Başlarken</span>
     <h2>İlk gün yapılacaklar</h2>
     <ol class="hstart">${start.map(([t, d]) => `<li><b>${t}</b><small>${d}</small></li>`).join('')}</ol>
-  </section>
-  <section class="hsec">
-    <span class="eyebrow">Özellikler</span>
-    <h2>Sahada ihtiyaç duyulan her şey</h2>
-    <div class="hgrid g3">${feats.map(([i, t, d]) => `<div class="hcard">${I(i)}<b>${t}</b><small>${d}</small></div>`).join('')}</div>
   </section>
   <section class="hsec">
     <span class="eyebrow">Sık sorulanlar</span>
     <h2>Merak edilenler</h2>
     <div class="hfaq">${faq.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div>
   </section>
-  ${inApp ? '' : `<section class="hcta"><h2>Başlamaya hazır mısınız?</h2><p>Adınızı seçin, PIN’inizi girin.</p><button class="btn lg accent" type="button" onclick="window.scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => $('#lp') && $('#lp').focus(), 400)">Giriş yap</button></section>`}
+  </div>
+  ${inApp ? '' : `<section class="hcta"><h2>Başlamaya hazır mısınız?</h2><p>Adınızı seçin, PIN’inizi girin.</p><button class="btn lg accent" type="button" onclick="window.scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => $('#lp') && $('#lp').focus(), 400)">Giriş yap</button>
+    <p class="trust"><span>${I2('tamam')}Kurulum yok</span><span>${I2('tamam')}Telefonda çalışır</span><span>${I2('tamam')}Türkçe / English</span></p></section>`}
 </div>`;
 }
 
@@ -310,8 +332,7 @@ const HERO_ROT = ['barkodla doğrulanır.', 'plana göre yüklenir.', 'kantarda 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function homeMarquee() {
   const pills = ['GS1-128 · SSCC', 'EAN-13 · ITF-14', 'ADR · UN No', 'FIFO · FEFO · LIFO', 'Excel / CSV', 'e-İrsaliye', 'KVKK', 'Çevrimdışı okutma', 'Fotoğraf kanıtı', 'Kantar', 'Mühür', 'Teslim raporu (PDF)', 'Çok duraklı teslimat', 'Soğuk zincir'];
-  const row = pills.map(p => `<span>${p}</span>`).join('');
-  return `<div class="hmarq" aria-hidden="true"><div class="hmarq-in">${row}${row}</div></div>`;
+  return `<ul class="hbadges" aria-label="Desteklenen standartlar ve yetenekler">${pills.map(p => `<li>${p}</li>`).join('')}</ul>`;
 }
 function homeDemo() {
   const rows = ['SIP-2001-001', 'SIP-2001-002', 'SIP-2001-003', 'SIP-2002-001', 'SIP-2002-002', 'SIP-2002-003'];
@@ -348,7 +369,7 @@ function homeMotion() {
   if (!root) return;
   if (calm() || !('IntersectionObserver' in window)) { root.classList.add('still'); return; }
   // kaydırınca belirme
-  const items = [...document.querySelectorAll('#app .hsec, #app .hcard, #app .hsteps li, #app .hstart li, #app .hfaq details, #app .features > div')];
+  const items = [...document.querySelectorAll('#app .hsec, #app .hcard, #app .hsteps li, #app .hstart li, #app .hfaq details, #app .hfeat li, #app .hval > div')];
   items.forEach(e => {
     e.classList.add('rv');
     const sib = [...e.parentNode.children].filter(x => x.tagName === e.tagName);
@@ -419,7 +440,8 @@ async function loadArtOnce() {
   ARTS.forEach((n, i) => { if (/^<svg/.test(il[i].trim())) ILL[n] = il[i].replace(/<title[^>]*>.*?<\/title>/s, '').replace(/ role="img" aria-labelledby="[^"]*"/, ''); });
 }
 async function start() {
-  await Promise.race([loadArt(), new Promise(r => setTimeout(r, 3000))]);
+  // ikon ve illüstrasyonlar ekranı bekletmez: arka planda yüklenir, gelince ekran yeniden çizilir
+  loadArt().then(() => { if (st && $('#app').dataset.view && $('#app').dataset.view !== 'login') safeRender(); });
   try { await refresh(); connectLive(); } catch (e) { if (e.message !== 'auth') showLogin(); }
 }
 
@@ -544,12 +566,13 @@ const byId = id => st.shipments.find(s => s.id === id);
 function bar(a, b, okk) { return `<div class="progress${okk ? ' ok' : ''}"><i style="width:${b ? a / b * 100 : 0}%"></i></div>`; }
 function badge(s) { return `<span class="badge b-${s}">${STATUS[s]}</span>`; }
 function tags(p) {
-  return (p.inactive ? '<span class="tag t-fr">PASİF</span>' : '') + (p.adr ? `<span class="tag t-adr">ADR ${esc(p.adr)}${p.unNo ? ' · UN' + esc(p.unNo) : ''}</span>` : '') + (p.fragile ? '<span class="tag t-fr">KIRILGAN</span>' : '')
+  return (p.inactive ? '<span class="tag t-fr">PASİF</span>' : '') + (p.adr ? `<span class="tag t-adr">ADR ${esc(p.adr)}${p.unNo ? ' · UN' + esc(p.unNo) : ''}</span>` : '') + (p.fragile ? '<span class="tag t-frg">KIRILGAN</span>' : '')
     + (p.stack ? `<span class="tag t-st">İSTİFLENİR${p.maxLayers ? ' ≤' + p.maxLayers + ' KAT' : ''}</span>` : '') + (p.thisSideUp ? '<span class="tag t-st">↑ BU TARAF YUKARI</span>' : '')
     + (p.tempMin != null ? `<span class="tag t-cold">${p.tempMin}…${p.tempMax} °C</span>` : '') + (p.food ? '<span class="tag t-st">GIDA</span>' : '')
     + (p.lotControl ? '<span class="tag t-st">LOT</span>' : '') + (p.expiryControl ? '<span class="tag t-st">SKT</span>' : '') + (p.humidity ? '<span class="tag t-st">NEM</span>' : '');
 }
-function stepper(s) { const k = STEPIDX[s.status], n = ['YOLDA', 'BOS'].includes(s.status) ? 7 : 6; return `<div class="stepper">${STEPS.slice(0, n).map((n, i) => `<div class="${i < k ? 'done' : i === k ? 'now' : ''}">${ic(STEPIC[i])}<span>${n}</span></div>`).join('')}</div>`; }
+// Tamamlanan: dolu turkuaz ve tik · etkin: lacivert ve halkalı · bekleyen: çerçeveli ve soluk; adımlar ince çizgiyle bağlı
+function stepper(s) { const k = STEPIDX[s.status], n = ['YOLDA', 'BOS'].includes(s.status) ? 7 : 6; return `<ol class="stepper" aria-label="Araç adımları">${STEPS.slice(0, n).map((n, i) => `<li class="${i < k ? 'done' : i === k ? 'now' : 'todo'}"${i === k ? ' aria-current="step"' : ''}>${ic(i < k ? 'tamam' : STEPIC[i])}<span>${n}</span></li>`).join('')}</ol>`; }
 function allPhotos(s) {
   const a = s.photos.map(p => ({ name: p.name, url: p.url, t: p.t, who: p.who }));
   if (s.weigh) a.push({ name: 'Kantar', url: s.weigh.url, t: s.weigh.t, who: s.weigh.who });
@@ -567,18 +590,21 @@ $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeM
 /* üstten plan: kapı solda, kabin sağda */
 // Dar ekranda plan dikey çizilir: kabin üstte, kapı (forkliftin girdiği yer) altta, sol/sağ kapıdan bakıldığı gibi.
 const narrow = () => matchMedia('(max-width:560px)').matches;
+// SVG ekrana sığdırılırken ölçeklenir; etiket boyutu tahmini ölçeğe göre seçilir ki ekranda ~12–13 px kalsın
+const planScale = (Wv, Hv) => { const w = Math.max(240, Math.min(innerWidth, 1000) - 72); return Math.min(w / Wv, Hv ? innerHeight * .8 / Hv : 9); };
+const lblSize = sc => Math.round(Math.min(36, Math.max(11, 12.5 / sc)));
 matchMedia('(max-width:560px)').addEventListener('change', () => { if (st && $('#app').dataset.view !== 'login') safeRender(); });
 function planSVG(s, plan, curCode, flat) {
   if (!flat && narrow()) return planSVGv(s, plan, curCode);
-  const vt = VT[s.vtype], door = 50, cab = 70, pad = 10, oy = 34;
-  const Wv = pad + door + vt.L + cab + pad, Hv = oy + vt.W + 40, ox = pad + door;
+  const vt = VT[s.vtype], door = 50, cab = 70, pad = 10;
+  const Wv = pad + door + vt.L + cab + pad, lf = lblSize(planScale(Wv)), oy = lf + 16, Hv = oy + vt.W + lf + 20, ox = pad + door, fsz = `style="font-size:${lf}px"`;
   const loaded = new Set((s.units || []).filter(u => u.loaded).map(u => u.code));
   let g = `<svg class="plan" viewBox="0 0 ${Wv} ${Hv}" role="img" aria-label="Araç yükleme planı, üstten görünüm">`;
   g += `<rect class="cargo" x="${ox}" y="${oy}" width="${vt.L}" height="${vt.W}" rx="6"/>`;
   g += `<rect class="cab" x="${ox + vt.L + 6}" y="${oy + 18}" width="${cab - 10}" height="${vt.W - 36}" rx="16"/>`;
-  g += `<text class="lbl" x="${ox + vt.L + cab / 2}" y="${oy + vt.W / 2}" text-anchor="middle" dominant-baseline="middle" transform="rotate(90 ${ox + vt.L + cab / 2} ${oy + vt.W / 2})">KABİN</text>`;
-  g += `<text class="lbl" x="${pad + 20}" y="${oy + vt.W / 2}" text-anchor="middle" dominant-baseline="middle" transform="rotate(-90 ${pad + 20} ${oy + vt.W / 2})">KAPI</text>`;
-  g += `<text class="lbl" x="${ox}" y="${oy - 10}">SOL ↑ (kapıdan kabine bakarken)</text><text class="lbl" x="${ox}" y="${oy + vt.W + 28}">SAĞ ↓</text>`;
+  g += `<text class="lbl" x="${ox + vt.L + cab / 2}" y="${oy + vt.W / 2}" text-anchor="middle" dominant-baseline="middle" transform="rotate(90 ${ox + vt.L + cab / 2} ${oy + vt.W / 2})" ${fsz}>KABİN</text>`;
+  g += `<text class="lbl" x="${pad + 20}" y="${oy + vt.W / 2}" text-anchor="middle" dominant-baseline="middle" transform="rotate(-90 ${pad + 20} ${oy + vt.W / 2})" ${fsz}>KAPI</text>`;
+  g += `<text class="lbl" x="${ox}" y="${oy - 8}" ${fsz}>SOL ↑ (kapıdan kabine bakarken)</text><text class="lbl" x="${ox}" y="${oy + vt.W + lf + 6}" ${fsz}>SAĞ ↓</text>`;
   plan.stacks.forEach(sk => {
     const n = sk.codes.filter(c => loaded.has(c)).length, tot = sk.codes.length, isCur = curCode && sk.codes.includes(curCode);
     const cls = isCur ? 'cur' : n === tot ? 'done' : n ? 'part' : 'todo';
@@ -591,8 +617,8 @@ function planSVGv(s, plan, curCode) {
   const vt = VT[s.vtype], pad = 12, cab = 64, gap = 10;
   // yükün bitmediği boş taban kırpılır (en az %35'i gösterilir), böylece yük daha büyük görünür
   const used = plan.stacks.reduce((m, k) => Math.max(m, k.x + k.dl), 0), L = Math.min(vt.L, Math.max(used + 90, Math.round(vt.L * .35))), cut = vt.L - L > 60;
-  const LL = cut ? L : vt.L, fs = Math.max(24, Math.round(LL / 34)), top = pad + fs + 8, door = fs + 22 + (cut ? fs + 10 : 0);
-  const ox = pad, oy = top + cab + gap, Wv = pad * 2 + vt.W, Hv = oy + LL + door;
+  const LL = cut ? L : vt.L, Wv = pad * 2 + vt.W, fs = lblSize(planScale(Wv, pad * 2 + cab + gap + LL + 80)), top = pad + fs + 8, door = fs + 22 + (cut ? fs + 10 : 0);
+  const ox = pad, oy = top + cab + gap, Hv = oy + LL + door;
   const loaded = new Set((s.units || []).filter(u => u.loaded).map(u => u.code));
   let g = `<svg class="plan v" viewBox="0 0 ${Wv} ${Hv}" role="img" aria-label="Araç yükleme planı, üstten görünüm">`;
   g += `<text class="lbl" x="${ox}" y="${pad + fs}" style="font-size:${fs}px">← SOL</text><text class="lbl" x="${ox + vt.W}" y="${pad + fs}" text-anchor="end" style="font-size:${fs}px">SAĞ →</text>`;
@@ -749,21 +775,25 @@ function fieldInfo(s) {
 function vOffice() {
   if (!ui.draft) ui.draft = blankDraft();
   const d = ui.draft, list = [...st.shipments].reverse(), loaders = st.users.filter(u => u.role === 'yuklemeci' && u.active);
-  return `
+  const sec = ['op', 'urun', 'ayar'].includes(ui.osec) ? ui.osec : 'op';
+  const nav = `<nav class="osub" aria-label="Ofis bölümleri">${[['op', 'kamyon', 'Operasyon'], ['urun', 'palet', 'Ürünler'], ['ayar', 'roller', 'Ayarlar']].map(([k, i, t]) => `<button type="button" class="${k === sec ? 'on' : ''}"${k === sec ? ' aria-current="page"' : ''} onclick="ui.osec='${k}';render();scrollTo({top:0})">${ic(i)}<span>${t}</span></button>`).join('')}</nav>`;
+  if (sec === 'urun') return nav + productsCard();
+  if (sec === 'ayar') return nav + settingsCards();
+  return nav + `
   <div class="card">
     <div class="card-h"><h2>${ic('kamyon')}Araçlar ve Sevkiyatlar</h2><span class="muted"><i class="ldot" aria-hidden="true"></i>${st.shipments.length} kayıt · canlı</span></div>
     ${list.length ? `<div class="tbl"><table class="ship-tbl"><thead><tr><th>Plaka</th><th>Araç</th><th>Yüklemeci</th><th>Siparişler</th><th>Durum</th><th>İlerleme</th><th></th></tr></thead><tbody>
     ${list.map(s => { const L = live(s), n = L.length, sc = L.filter(u => u.scanned).length, ld = L.filter(u => u.loaded).length, prep = s.status === 'ATANDI' || s.status === 'HAZIR', oi = openIssues(s).length;
-      return `<tr data-sid="${esc(s.id)}" data-st="${s.status}"><td class="c-pl"><b>${esc(s.plate)}</b></td><td class="c-vt">${VT[s.vtype].name}</td><td class="c-ld">${esc(s.loader)}</td><td class="c-or">${s.orders.map(o => esc(o.no)).join(', ')}</td>
+      return `<tr data-sid="${esc(s.id)}" data-st="${s.status}" class="rowlink" onclick="if(!event.target.closest('button,a'))detail(${J(s.id)})"><td class="c-pl"><b>${esc(s.plate)}</b></td><td class="c-vt">${VT[s.vtype].name}</td><td class="c-ld">${esc(s.loader)}</td><td class="c-or">${s.orders.map(o => esc(o.no)).join(', ')}</td>
       <td class="c-st">${badge(s.status)}${oi ? ` <span class="tag t-adr" title="Ofis kararı bekliyor">${ic('uyari')} ${oi} sorun</span>` : ''}${s.errors ? ` <span class="tag t-fr">${s.errors} hata</span>` : ''}</td>
       <td class="c-pr">${['YOLDA', 'BOS'].includes(s.status) ? (dv => `<small>Teslimat ${dv}/${s.orders.length}</small>${bar(dv, s.orders.length, true)}`)(s.orders.filter(o => o.delivered).length) : `<small>${prep ? 'Doğrulama' : 'Yükleme'} ${prep ? sc : ld}/${n}</small>${bar(prep ? sc : ld, n, isDone(s))}`}</td>
-      <td class="c-ac"><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button><button class="btn sm" onclick="printLabels(${J(s.id)})">Etiket</button>${s.status === 'SEVK' ? `<button class="btn sm" onclick="officeAct(${J(s.id)},'depart')">${ic('rota')}Yola çıktı</button>` : ''}${['SEVK', 'YOLDA'].includes(s.status) ? `<button class="btn sm primary" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Boşaltıldı · beklemeye al</button>` : ''}</div></td></tr>`; }).join('')}
+      <td class="c-ac"><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button><button class="btn sm ghost" onclick="printLabels(${J(s.id)})">${ic('yazici')}Etiket</button>${s.status === 'SEVK' ? `<button class="btn sm" onclick="officeAct(${J(s.id)},'depart')">${ic('rota')}Yola çıktı</button>` : ''}${['SEVK', 'YOLDA'].includes(s.status) ? `<button class="btn sm" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Boşaltıldı · beklemeye al</button>` : ''}</div></td></tr>`; }).join('')}
     </tbody></table></div>` : `<div class="empty">${ill('bos-arac-listesi', 220)}Henüz araç ataması yok.</div>`}
   </div>
 
   <div class="card">
-    <div class="card-h"><h2>${ic('talimat')}Yeni Araç Ataması</h2><div class="row"><button class="btn sm" onclick="importOrdersUI()">${ic('excel-ice-aktar')}Excel/CSV'den sipariş al</button><button class="btn sm ghost" onclick="templateOrders()">Şablon</button><button class="btn sm ghost" onclick="ui.draft=blankDraft();ui.preview=null;ui.draftErr=null;render()">Formu temizle</button></div></div>
-    <div class="grid g4">
+    <div class="card-h"><h2>${ic('talimat')}Yeni Araç Ataması</h2><div class="more"><button type="button" class="btn sm ghost more-t" aria-expanded="false" aria-haspopup="true" aria-label="Diğer işlemler" onclick="moreToggle(this)">${ic('menu')}</button><div class="more-m"><button class="btn sm" onclick="importOrdersUI()">${ic('excel-ice-aktar')}Excel/CSV'den sipariş al</button><button class="btn sm ghost" onclick="templateOrders()">${ic('indir')}Şablon</button><button class="btn sm ghost" onclick="ui.draft=blankDraft();ui.preview=null;ui.draftErr=null;render()">${ic('kapat')}Formu temizle</button></div></div></div>
+    <div class="grid g5">
       <div><label>Plaka</label><input value="${esc(d.plate)}" oninput="ui.draft.plate=this.value" placeholder="34 ABC 123"></div>
       <div><label>Araç tipi</label><select onchange="ui.draft.vtype=this.value;render()">${Object.entries(VT).map(([k, v]) => `<option value="${k}" ${d.vtype === k ? 'selected' : ''}>${v.name} · maks ${fmt(v.max)} kg</option>`).join('')}</select></div>
       <div><label>Yüklemeci</label><select onchange="ui.draft.loaderId=this.value">${loaders.map(l => `<option value="${esc(l.id)}" ${d.loaderId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
@@ -771,7 +801,7 @@ function vOffice() {
       <div><label>Araç darası (kg)</label><input type="number" value="${esc(d.tare)}" oninput="ui.draft.tare=this.value" placeholder="${VT[d.vtype].tare}"></div>
     </div>
     <h3 style="margin:18px 0 4px">Araç, sürücü ve belge bilgileri</h3>
-    <p class="muted" style="margin:0 0 10px">SAP EWM, Manhattan, Oracle WMS gibi depo yönetim sistemlerindeki taşıma birimi ve randevu alanları ile e-İrsaliye, CMR ve ADR gereklilikleri. Hepsi isteğe bağlıdır; doldurulanlar doğrulanır. <b>Gizli</b> işaretli alanları yalnızca ofis görür.</p>
+    <p class="muted" style="margin:0 0 10px">Randevu, sürücü, e-İrsaliye, CMR ve ADR bilgileri. Hepsi isteğe bağlıdır; doldurulanlar doğrulanır. <b>Gizli</b> işaretli alanları yalnızca ofis görür.</p>
     ${infoSections(d.info || (d.info = {}), 'ui.draft.info', 'render()', { plate: d.plate, seal: d.seal, adr: draftAdr(d.orders) })}
     <h3 style="margin:18px 0 10px">Siparişler</h3>
     ${d.orders.map((o, i) => `<div class="order-box">
@@ -781,26 +811,31 @@ function vOffice() {
       ${o.lines.map((l, j) => `<div class="line"><select ${l.ssccs ? 'disabled' : ''} onchange="ui.draft.orders[${i}].lines[${j}].pid=this.value;render()" aria-label="Ürün">${st.products.filter(p => !p.inactive || p.id === l.pid).map(p => `<option value="${p.id}" ${l.pid === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.l}×${p.w}×${p.h} cm · ${p.kg} kg${p.adr ? ' · ADR' : ''}${p.fragile ? ' · kırılgan' : ''}</option>`).join('')}</select>
         <input type="number" min="1" value="${l.qty}" ${l.ssccs ? `disabled title="${l.ssccs.length} SSCC dosyadan geldi"` : ''} oninput="ui.draft.orders[${i}].lines[${j}].qty=+this.value" aria-label="Adet">
         <button class="btn sm" onclick="const L=ui.draft.orders[${i}].lines;L.splice(${j},1);if(!L.length)L.push({pid:firstPid(),qty:1});render()" aria-label="Satırı sil">${ic('kapat')}</button></div>`).join('')}
-      <button class="btn sm ghost" style="margin-top:8px" onclick="ui.draft.orders[${i}].lines.push({pid:firstPid(),qty:1});render()">+ Ürün satırı</button>
+      <button class="btn sm ghost" style="margin-top:8px" onclick="ui.draft.orders[${i}].lines.push({pid:firstPid(),qty:1});render()">${ic('arti')}Ürün satırı</button>
       ${orderDetails(o, `ui.draft.orders[${i}]`, 'render()', 'do' + i, o.lines)}
     </div>`).join('')}
     ${orderChecks(d.orders, d.info)}
     <div class="row" style="justify-content:space-between">
-      <button class="btn" onclick="ui.draft.orders.push({no:'',customer:'',lines:[{pid:firstPid(),qty:1}]});render()">+ Sipariş ekle</button>
-      <div class="row"><button class="btn" onclick="previewDraft()">Yükleme planını önizle</button><button class="btn cta" onclick="createShipment()">Aracı ata</button></div>
+      <button class="btn" onclick="ui.draft.orders.push({no:'',customer:'',lines:[{pid:firstPid(),qty:1}]});render()">${ic('arti')}Sipariş ekle</button>
+      <div class="row"><button class="btn" onclick="previewDraft(this)">${ic('plan-ustten')}Yükleme planını önizle</button><button class="btn cta" onclick="createShipment(this)">Aracı ata</button></div>
     </div>
     ${ui.draftErr ? `<div class="flash err" style="margin-top:14px">${ui.draftErr.map(esc).join('<br>')}</div>` : ''}
     ${ui.preview ? `<div class="sub" style="margin-top:14px">${planSummary(ui.preview.plan)}${planSVG({ vtype: ui.preview.vtype, units: [] }, ui.preview.plan)}</div>` : ''}
   </div>
 
-  <div class="card">
-    <div class="card-h"><h2>${ic('palet')}Ürün Kartları</h2><div class="row"><span class="muted">${st.products.length} ürün</span><button class="btn sm primary" onclick="productModal(null)">+ Yeni ürün</button><button class="btn sm" onclick="importProductsUI()">${ic('excel-ice-aktar')}Excel/CSV'den ürün al</button><button class="btn sm ghost" onclick="templateProducts()">Şablon</button></div></div>
-    <input type="search" placeholder="Ürün ara: ad, stok kodu, barkod, marka, kategori" value="${esc(ui.pq || '')}" oninput="ui.pq=this.value;$('#ptb').innerHTML=productRows()" style="margin-bottom:10px">
-    <div class="tbl" style="max-height:460px;overflow:auto"><table><thead><tr><th>Stok kodu</th><th>Ürün</th><th>Barkod</th><th>Ölçü (cm)</th><th>Ağırlık</th><th>Paket / palet</th><th>Özellik</th><th></th></tr></thead><tbody id="ptb">
+  `;
+}
+function productsCard() {
+  return `  <div class="card">
+    <div class="card-h"><h2>${ic('palet')}Ürün Kartları</h2><div class="row"><span class="muted">${st.products.length} ürün</span><button class="btn sm cta" onclick="productModal(null)">${ic('arti')}Yeni ürün</button><button class="btn sm" onclick="importProductsUI()">${ic('excel-ice-aktar')}Excel/CSV'den ürün al</button><button class="btn sm ghost" onclick="templateProducts()">${ic('indir')}Şablon</button></div></div>
+    <input type="search" placeholder="Ürün ara: ad, stok kodu, barkod, marka, kategori" value="${esc(ui.pq || '')}" oninput="ui.pq=this.value;ui.plim=0;$('#ptb').innerHTML=productRows()" style="margin-bottom:10px">
+    <div class="tbl"><table><thead><tr><th>Stok kodu</th><th>Ürün</th>${hasGtin() ? '<th>Barkod</th>' : ''}<th>Ölçü (cm)</th><th>Ağırlık</th><th>Paket / palet</th><th>Özellik</th><th></th></tr></thead><tbody id="ptb">
     ${productRows()}
     </tbody></table></div>
-  </div>
-
+  </div>`;
+}
+function settingsCards() {
+  return `
   ${gs1Card()}
 
   ${labelCard()}
@@ -816,13 +851,13 @@ function vOffice() {
       <div><label>Ad soyad</label><input name="name" required></div>
       <div><label>Rol</label><select name="role"><option value="yuklemeci">Yüklemeci</option><option value="forklift">Forklift Operatörü</option><option value="sofor">Şoför</option><option value="ofis">Ofis</option></select></div>
       <div><label>PIN (4–8 rakam)</label><input name="pin" inputmode="numeric" pattern="\\d{4,8}" required></div>
-      <div style="display:flex;align-items:flex-end"><button class="btn" style="width:100%">Personel ekle</button></div>
+      <div style="display:flex;align-items:flex-end"><button class="btn cta">${ic('arti')}Personel ekle</button></div>
     </form>
   </div>
 
   <div class="card"><div class="card-h"><h2>${ic('excel-ice-aktar')}Veri</h2></div>
     <p class="muted" style="margin-top:0">Kayıtlar ve fotoğraf kanıtları sunucunun kalıcı deposunda (bulutta PostgreSQL, yerel kurulumda <code>data</code> klasörü) tutulur. İstediğiniz an tüm kayıtların bir kopyasını indirebilirsiniz.</p>
-    <div class="row"><button class="btn primary" onclick="exportExcel()">${ic('excel-ice-aktar')}Excel'e aktar</button><a class="btn" href="/api/export" download>Tam yedek (JSON)</a></div>
+    <div class="row"><button class="btn cta" onclick="exportExcel()">${ic('excel-ice-aktar')}Excel'e aktar</button><a class="btn" href="/api/export" download>${ic('indir')}Tam yedek (JSON)</a></div>
   </div>`;
 }
 function gs1Card() {
@@ -835,7 +870,7 @@ function gs1Card() {
       <div><label>GS1 firma öneki (7–10 hane)</label><input name="prefix" inputmode="numeric" value="${esc(g.prefix || '')}" placeholder="ör. 8691234" oninput="this.form.querySelector('[data-ex]').textContent=this.value?(ssccExample(this.value.trim())||'—'):'—'"></div>
       <div><label>Uzantı hanesi</label><select name="ext">${[...'0123456789'].map(d => `<option ${String(g.ext || '0') === d ? 'selected' : ''}>${d}</option>`).join('')}</select></div>
       <div><label>Sıradaki SSCC örneği</label><div class="mono" style="padding:12px 0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-ex>${on ? ex(g.prefix) : '—'}</div></div>
-      <div style="display:flex;align-items:flex-end"><button class="btn" style="width:100%">Kaydet</button></div>
+      <div style="display:flex;align-items:flex-end"><button class="btn cta">Kaydet</button></div>
     </form></div>`;
 }
 function ssccExample(p) { const g = st.gs1 || {}; if (!/^\d{7,10}$/.test(p)) return ''; const d = (g.ext || '0') + p + String(g.next || 1).padStart(16 - p.length, '0'); return ssccText(d + gs1Check(d)); }
@@ -844,10 +879,12 @@ async function saveGs1(f) {
   if (prefix && !confirm(`GS1 firma öneki ${prefix} olarak kaydedilsin mi? Bundan sonra atanan paletlere bu önekle SSCC verilecek. Önekin GS1 Türkiye'de firmanıza kayıtlı olduğundan emin olun.`)) return;
   try { const r = await api('POST', '/api/settings/gs1', { prefix, ext: f.ext.value }); if (r.errors) return toast(r.errors.join(' ')); toast(prefix ? 'GS1 ayarı kaydedildi. Yeni araçlarda SSCC kullanılacak.' : 'GS1 kapatıldı; iç barkodlar kullanılacak.'); await refresh(); } catch (e) {}
 }
-async function previewDraft() {
+async function previewDraft(btn) { return busy(btn, previewNow); }
+async function previewNow() {
   try { const r = await api('POST', '/api/preview', ui.draft); ui.preview = { plan: r.plan, vtype: ui.draft.vtype }; ui.draftErr = null; render(); } catch (e) {}
 }
-async function createShipment() {
+async function createShipment(btn) { return busy(btn, createNow); }
+async function createNow() {
   try {
     const r = await api('POST', '/api/shipments', ui.draft);
     if (r.errors) { ui.draftErr = r.errors; render(); return; }
@@ -855,15 +892,17 @@ async function createShipment() {
   } catch (e) {}
 }
 /* ---- ürün kartları ---- */
+const hasGtin = () => st.products.some(p => p.gtin);
 function productRows() {
   const q = (ui.pq || '').trim().toLocaleLowerCase('tr-TR');
   const list = st.products.filter(p => !q || [p.name, p.sku, p.gtin, p.gtinCase, p.brand, p.category, p.supplier].some(v => v && String(v).toLocaleLowerCase('tr-TR').includes(q)));
-  return list.slice(0, 300).map(p => { const pq = palletQty(p);
+  const g = hasGtin(), lim = ui.plim || 50, cs = g ? 8 : 7;
+  return list.slice(0, lim).map(p => { const pq = palletQty(p);
     return `<tr${p.inactive ? ' class="dim"' : ''}><td>${esc(p.sku) || `<span class="muted">${p.id}</span>`}</td><td>${esc(p.name)}${p.brand || p.category ? `<br><small class="muted">${esc([p.brand, p.category].filter(Boolean).join(' · '))}</small>` : ''}</td>
-    <td class="mono"><small>${esc(p.gtin || '') || '<span class="muted">—</span>'}</small></td><td>${fmt(p.l)}×${fmt(p.w)}×${fmt(p.h)}</td><td>${fmt(p.kg)} kg</td>
+    ${g ? `<td class="mono"><small>${esc(p.gtin || '') || '<span class="muted">—</span>'}</small></td>` : ''}<td>${fmt(p.l)}×${fmt(p.w)}×${fmt(p.h)}</td><td>${fmt(p.kg)} kg</td>
     <td><small>${p.unitsPerCase ? `${p.unitsPerCase} ad/koli` : ''}${p.casesPerLayer && p.layersPerPallet ? `${p.unitsPerCase ? '<br>' : ''}${p.casesPerLayer}×${p.layersPerPallet} koli${pq ? ` = ${fmt(pq)} ${p.unitsPerCase ? 'adet' : 'koli'}` : ''}` : ''}${!p.unitsPerCase && !p.casesPerLayer ? '<span class="muted">—</span>' : ''}</small></td>
     <td>${tags(p) || '<span class="muted">—</span>'}</td><td><button class="btn sm" onclick="productModal(${J(p.id)})">Düzenle</button></td></tr>`; }).join('')
-    + (list.length > 300 ? `<tr><td colspan="8" class="muted">… ${list.length - 300} ürün daha; aramayı daraltın.</td></tr>` : '') + (!list.length ? '<tr><td colspan="8" class="muted">Ürün bulunamadı.</td></tr>' : '');
+    + (list.length > lim ? `<tr><td colspan="${cs}" class="more-row"><span class="muted">${list.length - lim} ürün daha</span> <button class="btn sm" onclick="ui.plim=${lim + 50};$('#ptb').innerHTML=productRows()">Daha fazla göster</button></td></tr>` : '') + (!list.length ? `<tr><td colspan="${cs}" class="muted">Ürün bulunamadı.</td></tr>` : '');
 }
 function productModal(id, keep) {
   const ex = id ? st.products.find(p => p.id === id) : null;
@@ -882,7 +921,7 @@ function productModal(id, keep) {
   ${palletQty(c) ? `<p class="muted">Tam palet: ${c.casesPerLayer} koli × ${c.layersPerPallet} kat = <b>${fmt(palletQty(c))} ${c.unitsPerCase ? 'adet' : 'koli'}</b></p>` : ''}
   ${chk.errors.length || chk.warnings.length ? `<div class="flash ${chk.errors.length ? 'err' : 'warn'}">${[...chk.errors.map(esc), ...chk.warnings.map(w => ic('uyari') + esc(w))].join('<br>')}</div>` : ''}
   <div id="pfErr"></div>
-  <div class="row" style="justify-content:space-between;margin-top:12px"><small class="muted">* zorunlu. Uyarılar kaydı engellemez.</small><button class="btn primary">${ex ? 'Kaydet' : 'Ürünü ekle'}</button></div>
+  <div class="row" style="justify-content:space-between;margin-top:12px"><small class="muted">* zorunlu. Uyarılar kaydı engellemez.</small><button class="btn cta">${ex ? 'Kaydet' : 'Ürünü ekle'}</button></div>
   </form>`);
   if (keep) m.scrollTop = top;
 }
@@ -935,7 +974,7 @@ function detail(id) {
     <button class="btn" onclick="delShipment(${J(s.id)},${J(s.plate)})">Kaydı sil</button>
     <div class="row"><button class="btn" onclick="deliveryReport(${J(s.id)})">${ic('rapor-pdf')}${isDone(s) ? 'Teslim raporu (PDF)' : 'Taslak rapor (PDF)'}</button>
     <button class="btn" onclick="printLabels(${J(s.id)},'zpl')">${ic('yazici')}ZPL indir</button>
-    <button class="btn primary" onclick="printLabels(${J(s.id)})">${ic('barkod-okut')}Barkod etiketlerini yazdır</button></div></div>`);
+    <button class="btn cta" onclick="printLabels(${J(s.id)})">${ic('barkod-okut')}Barkod etiketlerini yazdır</button></div></div>`);
 }
 /* ---------- istisnalar ---------- */
 function issuePanel(s) {
@@ -945,7 +984,7 @@ function issuePanel(s) {
     ${oi.map(u => `<div class="row" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)">
       <div><b>${esc(u.code)}</b> · ${esc(prod(u.pid).name)} · <span class="tag t-adr">${ISSUE[u.issue.type]}</span><br><small>${esc(u.issue.who)} · ${fdt(u.issue.t)}${u.issue.note ? ' · ' + esc(u.issue.note) : ''}</small>
       ${u.issue.url ? `<br><a href="#" onclick="event.preventDefault();viewPhoto(${J(u.issue.url)},'Sorun fotoğrafı')">Fotoğrafı gör</a>` : ''}</div>
-      <div class="row"><button class="btn sm" onclick="resolveIssue(${J(s.id)},${J(u.code)},'ok')">Sorun giderildi · devam</button><button class="btn sm primary" onclick="resolveIssue(${J(s.id)},${J(u.code)},'remove')">Araçtan çıkar</button></div></div>`).join('')}
+      <div class="row"><button class="btn sm" onclick="resolveIssue(${J(s.id)},${J(u.code)},'ok')">Sorun giderildi · devam</button><button class="btn sm" onclick="resolveIssue(${J(s.id)},${J(u.code)},'remove')">Araçtan çıkar</button></div></div>`).join('')}
     ${rm.length ? `<p class="muted" style="margin:10px 0 0">Çıkarılan birimler: ${rm.map(u => `<b>${esc(u.code)}</b> (${esc(u.removed.reason)})`).join(', ')}</p>` : ''}</div>`;
 }
 function officeTools(s) {
@@ -985,7 +1024,7 @@ function editShipment(id, keep) {
   <h3 style="margin:16px 0 8px">Sipariş bilgileri</h3>
   ${s.orders.map(o => `<div class="order-box"><b>${esc(o.no)}</b> · ${esc(o.customer)}${orderDetails(e.orderInfo[o.no], `ui.tmp.ed.orderInfo[${J(o.no)}]`, `editShipment(${J(id)},true)`, 'eo' + o.no, o.lines)}</div>`).join('')}
   ${orderChecks(s.orders.map(o => Object.assign({}, e.orderInfo[o.no], { no: o.no, lines: o.lines.map((l, j) => Object.assign({ pid: l.pid }, e.orderInfo[o.no].lines[j])) })), e.info)}
-  <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary">Kaydet</button></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn cta">Kaydet</button></div>
   </form><p class="muted">Değişiklikler olay kaydına yazılır. Araç tipi küçülürse kapasite yeniden kontrol edilir.</p>`);
   if (keep) m.scrollTop = top;
 }
@@ -1004,7 +1043,7 @@ function reportIssue(id, code) {
     <label style="margin-top:12px">Sorun</label><div class="row">${Object.entries(ISSUE).map(([k, v], i) => `<label class="row" style="margin:0;color:var(--ink)"><input type="radio" name="type" value="${k}" ${i ? '' : 'checked'} style="width:auto"> ${v}</label>`).join('')}</div>
     <label style="margin-top:12px">Açıklama</label><input name="note" placeholder="ör. palet kırık, streç yırtık, rafta yok">
     <div class="row" style="margin-top:12px;justify-content:space-between"><div class="row"><button type="button" class="btn sm" onclick="pickPhoto(d=>{ui.tmp.iphoto=d;document.getElementById('iph').textContent='Fotoğraf eklendi'})">${ic('kamera')} Fotoğraf ekle</button><small id="iph" class="muted">isteğe bağlı</small></div>
-    <button class="btn primary">Ofise bildir</button></div>
+    <button class="btn cta">Ofise bildir</button></div>
   </form>`);
 }
 async function sendIssue(id, f) {
@@ -1015,7 +1054,7 @@ async function sendIssue(id, f) {
 }
 function issueBanner(s) {
   const oi = openIssues(s); if (!oi.length) return '';
-  return `<div class="flash warn wait">${ill('sorun-bekliyor', 120)}<div>${ic('uyari')} Ofis kararı bekleniyor: ${oi.map(u => `<b>${esc(u.code)}</b> (${ISSUE[u.issue.type]})`).join(', ')}</div></div>`;
+  return `<div class="flash warn wait">${ill('sorun-bekliyor', 112)}<div>${ic('uyari')} Ofis kararı bekleniyor: ${oi.map(u => `<b>${esc(u.code)}</b> (${ISSUE[u.issue.type]})`).join(', ')}</div></div>`;
 }
 
 // Barkod etiketleri: dagitim.js → printLabels (Zebra GK420d ayarlarıyla)
@@ -1168,7 +1207,7 @@ function loaderFlow(s) {
     ${photoPicker('sphoto', 'Mühür fotoğrafı', 'Mühür\n' + s.plate)}
     <button class="btn ok lg" style="margin-top:14px" onclick="act(${J(s.id)},'seal',{no:ui.tmp.seal,photo:ui.tmp.sphoto})">Mührü doğrula ve aracı sevke hazırla</button>`;
   } else {
-    body = `${flashHTML(s)}${ill('yukleme-tamam', 240)}<div class="flash ok" style="font-size:20px">${ic('tamam')} ${esc(s.plate)} ${STATUS[s.status]}</div>
+    body = `${flashHTML(s)}${ill('yukleme-tamam', 220)}<div class="flash ok" style="font-size:20px">${ic('tamam')} ${esc(s.plate)} ${STATUS[s.status]}</div>
     <div class="grid g4"><div class="kpi"><small>Birim</small><b>${n}</b></div><div class="kpi"><small>Kantar</small><b>${fmt(s.weigh.kg)} kg</b></div><div class="kpi"><small>Mühür</small><b style="font-size:18px">${esc(s.sealCheck.no)}</b></div><div class="kpi"><small>Toplam süre</small><b>${mins(s.times.created, s.times.sealed) ?? '—'} dk</b></div></div>
     <div class="photos" style="margin-top:14px">${allPhotos(s).map(photoTile).join('')}</div>`;
   }
@@ -1213,7 +1252,7 @@ function vReport() {
   const ftr = done.length ? done.filter(s => !s.errors).length / done.length : 0;
   const loaders = st.users.filter(u => u.role === 'yuklemeci');
   if (!all.length) return `<div class="card"><div class="card-h"><h2>${ic('grafik')}Operasyon Özeti</h2></div><div class="empty">${ill('veri-yok', 220)}Henüz raporlanacak araç yok.<br><small>İlk araç atandığında özet, performans ve olay kayıtları burada görünür.</small></div></div>`;
-  return `<div class="card"><div class="card-h"><h2>${ic('grafik')}Operasyon Özeti</h2><div class="row"><button class="btn sm primary" onclick="exportExcel()">${ic('excel-ice-aktar')}Excel'e aktar</button><a class="btn sm ghost" href="/api/export" download>Yedek (JSON)</a></div></div>
+  return `<div class="card"><div class="card-h"><h2>${ic('grafik')}Operasyon Özeti</h2><div class="row"><button class="btn sm cta" onclick="exportExcel()">${ic('excel-ice-aktar')}Excel'e aktar</button><a class="btn sm ghost" href="/api/export" download>Yedek (JSON)</a></div></div>
   <div class="grid g4">
     <div class="kpi"><small>Toplam araç</small><b>${all.length}</b><small>${done.length} sevke hazır</small></div>
     <div class="kpi"><small>Ortalama yükleme süresi</small><b>${lt.length ? fmt(avg(lt)) : '—'} dk</b><small>Atamadan sevke: ${tt.length ? fmt(avg(tt)) : '—'} dk</small></div>

@@ -262,7 +262,7 @@ function importProductsUI() {
       ${data.slice(0, 200).map(d => `<tr><td>${d.row}</td><td>${esc(d.sku) || '<span class="muted">—</span>'}</td><td>${esc(d.name)}</td><td>${[d.l, d.w, d.h].map(v => v == null || v === '' ? '<span class="muted">·</span>' : fmt(v)).join('×')}</td><td>${d.kg == null || d.kg === '' ? '<span class="muted">·</span>' : fmt(d.kg) + ' kg'}</td><td>${tags(d) || '<span class="muted">—</span>'}</td></tr>`).join('')}
       </tbody></table></div>${data.length > 200 ? `<p class="muted">… ve ${data.length - 200} satır daha</p>` : ''}
       <div id="impErr"></div>
-      <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" onclick="sendProducts(this)">${data.length} ürünü içe aktar</button></div>`);
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn cta" onclick="sendProducts(this)">${data.length} ürünü içe aktar</button></div>`);
   });
 }
 async function sendProducts(btn) {
@@ -339,7 +339,7 @@ function importOrdersUI() {
       ${list.map(o => `<tr><td><b>${esc(o.no)}</b></td><td>${esc(o.customer) || '<span class="muted">—</span>'}</td><td>${o.lines.map(l => `${esc(lineText(l))}${l.ssccs ? ` <span class="tag t-st">${l.ssccs.length} SSCC</span>` : ''}`).join('<br>')}</td></tr>`).join('')}
       </tbody></table></div>
       <div class="row" style="justify-content:flex-end;margin-top:12px">
-      ${errors.length ? '<span class="muted">Hataları düzeltip dosyayı yeniden yükleyin.</span>' : `<button class="btn primary" onclick="applyOrders()">${list.length} siparişi forma aktar</button>`}</div>`);
+      ${errors.length ? '<span class="muted">Hataları düzeltip dosyayı yeniden yükleyin.</span>' : `<button class="btn cta" onclick="applyOrders()">${list.length} siparişi forma aktar</button>`}</div>`);
   });
 }
 function applyOrders() {

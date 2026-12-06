@@ -151,7 +151,7 @@ function mapMount() {
 
 /* ---------- rota tablosu ---------- */
 function routeTable(s, r) {
-  if (!r.seq.length) return `<div class="empty">${ill('veri-yok', 160)}Konumu girilmiş durak yok. Sipariş bilgilerine enlem / boylam ekleyin.</div>`;
+  if (!r.seq.length) return `<div class="empty">${ill('veri-yok', 112)}Konumu girilmiş durak yok. Sipariş bilgilerine enlem / boylam ekleyin.</div>`;
   return `<div class="tbl"><table class="route-tbl"><thead><tr><th>#</th><th>Durak</th><th>Tür</th><th>Tahmini varış</th><th>Pencere</th><th>Yol</th><th>Durak sonrası araçta</th></tr></thead><tbody>
   ${r.seq.map((x, i) => { const l = r.legs[i], ref = stopRef(s, x) || {};
     return `<tr class="${l.late > 0.5 ? 'late' : ''}"><td><span class="rnum k-${x.kind}${x.prio === 'ACIL' ? ' acil' : ''}">${i + 1}</span></td>
@@ -179,12 +179,12 @@ function vDispatch() {
   ${waiting.length || reqs.length ? `<div class="flash warn">${ic('uyari')} <span>${[waiting.length ? `${waiting.length} alım talebi araç bekliyor` : '', reqs.length ? `${reqs.length} şoför talebi yanıt bekliyor` : ''].filter(Boolean).join(' · ')}</span></div>` : ''}
   <div class="card">
     <div class="card-h"><h2>${ic('rota')}Araç rotaları</h2><span class="muted">${ships.length} aktif araç${bos.length ? ` · ${bos.length} boşaltıldı · beklemede` : ''}</span></div>
-    ${ships.length ? `<div class="grid g3 veh-pick" style="margin-bottom:16px">${ships.map(x => `<div class="list-item ${x.id === ui.dSel ? 'sel' : ''}" data-sid="${esc(x.id)}" data-st="${x.status}" onclick="ui.dSel=${J(x.id)};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name}${drvName(x) ? ' · ' + esc(drvName(x)) : ''}</small></div>${badge(x.status)}</div>`).join('')}</div>` : `<div class="empty">${ill('bos-arac-listesi', 200)}Aktif araç yok.</div>`}
+    ${ships.length ? `<div class="grid g3 veh-pick" style="margin-bottom:16px">${ships.map(x => `<div class="list-item ${x.id === ui.dSel ? 'sel' : ''}" data-sid="${esc(x.id)}" data-st="${x.status}" onclick="ui.dSel=${J(x.id)};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name}${drvName(x) ? ' · ' + esc(drvName(x)) : ''}</small></div>${badge(x.status)}</div>`).join('')}</div>` : `<div class="empty">${ill('bos-arac-listesi', 220)}Aktif araç yok.</div>`}
     ${s ? `
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
       <div class="row"><label for="drv" style="margin:0">Şoför</label><select id="drv" style="width:auto" onchange="dAct(${J(s.id)},'setDriver',{driverUserId:this.value})"><option value="">— atanmadı —</option>${drivers.map(d => `<option value="${esc(d.id)}" ${s.driverUserId === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>
-      ${drivers.length ? '' : '<small class="muted">Personel ve Erişim’den “Şoför” rolüyle personel ekleyin.</small>'}</div>
-      <div class="row">${s.status === 'SEVK' ? `<button class="btn sm" onclick="dAct(${J(s.id)},'depart')">${ic('rota')}Yola çıktı</button>` : ''}${['SEVK', 'YOLDA'].includes(s.status) ? `<button class="btn sm primary" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Boşaltıldı · beklemeye al</button>` : ''}</div>
+      ${drivers.length ? '' : '<small class="muted">Ofis Paneli → Ayarlar → Personel ve Erişim’den “Şoför” rolüyle personel ekleyin.</small>'}</div>
+      <div class="row">${s.status === 'SEVK' ? `<button class="btn sm" onclick="dAct(${J(s.id)},'depart')">${ic('rota')}Yola çıktı</button>` : ''}${['SEVK', 'YOLDA'].includes(s.status) ? `<button class="btn sm" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Boşaltıldı · beklemeye al</button>` : ''}</div>
     </div>
     ${r.warnings.length ? `<div class="flash warn">${r.warnings.map(w => ic('uyari') + esc(w)).join('<br>')}</div>` : ''}
     ${r.seq.length ? '<div id="mapSlot" class="map"></div>' : ''}
@@ -197,9 +197,9 @@ function vDispatch() {
   </div>
 
   <div class="card">
-    <div class="card-h"><h2>${ic('alim')}Yük alım talepleri</h2><div class="row"><span class="muted">${pk.filter(p => ['BEKLIYOR', 'ATANDI', 'ALINDI'].includes(p.status)).length} açık</span><button class="btn sm primary" onclick="pickupForm()">+ Yeni alım talebi</button></div></div>
+    <div class="card-h"><h2>${ic('alim')}Yük alım talepleri</h2><div class="row"><span class="muted">${pk.filter(p => ['BEKLIYOR', 'ATANDI', 'ALINDI'].includes(p.status)).length} açık</span><button class="btn sm cta" onclick="pickupForm()">${ic('arti')}Yeni alım talebi</button></div></div>
     <p class="muted" style="margin-top:0">Alım talebi girildiğinde sistem araçları tek tek dener: her duraktan sonraki yük (kg, hacim, taban alanı), ADR / gıda / soğuk zincir uyumu, acil teslimatlara etkisi ve ek yol. Teslimatlarla boşalan kapasite yeniden kullanılır. ${st.settings && st.settings.autoAssign ? '<b>Otomatik atama açık</b>: mühürsüz ve sorunsuz en iyi araca hemen atanır.' : 'Öneriyi ofis onaylar (otomatik atama ayarlardan açılabilir).'}</p>
-    ${pk.length ? `<div class="tbl"><table><thead><tr><th>No</th><th>Alım noktası</th><th>Saat</th><th>Yük</th><th>Durum</th><th>Araç / öneri</th><th></th></tr></thead><tbody>${[...pk].reverse().slice(0, 60).map(pickupRow).join('')}</tbody></table></div>` : `<div class="empty">${ill('veri-yok', 160)}Henüz alım talebi yok.</div>`}
+    ${pk.length ? `<div class="tbl"><table><thead><tr><th>No</th><th>Alım noktası</th><th>Saat</th><th>Yük</th><th>Durum</th><th>Araç / öneri</th><th></th></tr></thead><tbody>${[...pk].reverse().slice(0, 60).map(pickupRow).join('')}</tbody></table></div>` : `<div class="empty">${ill('veri-yok', 112)}Henüz alım talebi yok.</div>`}
   </div>
 
   ${reqs.length ? `<div class="card"><div class="card-h"><h2>${ic('sorun-uyari')}Şoför talepleri</h2><span class="muted">${reqs.length} açık</span></div>
@@ -222,7 +222,7 @@ function pickupRow(p) {
     <td>${p.qty} × ${fmt(p.l)}×${fmt(p.w)}×${fmt(p.h)} cm<br><small>${fmt(ld.kg)} kg${p.adr ? ` · <span class="tag t-adr">ADR ${esc(p.adr)}</span>` : ''}${p.food ? ' · <span class="tag t-st">GIDA</span>' : ''}${p.cold ? ' · <span class="tag t-cold">SOĞUK</span>' : ''}${p.stack ? '' : ' · <span class="tag t-fr">İSTİFLENMEZ</span>'}</small></td>
     <td><span class="badge ${cls}">${PICKUP_STATUS[p.status]}</span></td>
     <td>${s ? `<b>${esc(s.plate)}</b>${drvName(s) ? '<br><small>' + esc(drvName(s)) + '</small>' : ''}` : sug}</td>
-    <td><div class="row" style="flex-wrap:nowrap">${p.status === 'BEKLIYOR' ? `<button class="btn sm primary" onclick="pickupSuggest(${J(p.id)})">Araç seç</button>` : ''}${p.status === 'ATANDI' ? `<button class="btn sm" onclick="pickupOp(${J(p.id)},'unassign')">Araçtan çıkar</button>` : ''}${['BEKLIYOR', 'ATANDI'].includes(p.status) ? `<button class="btn sm ghost" onclick="pickupCancel(${J(p.id)})">İptal</button>` : ''}</div></td></tr>`;
+    <td><div class="row" style="flex-wrap:nowrap">${p.status === 'BEKLIYOR' ? `<button class="btn sm" onclick="pickupSuggest(${J(p.id)})">Araç seç</button>` : ''}${p.status === 'ATANDI' ? `<button class="btn sm" onclick="pickupOp(${J(p.id)},'unassign')">Araçtan çıkar</button>` : ''}${['BEKLIYOR', 'ATANDI'].includes(p.status) ? `<button class="btn sm ghost" onclick="pickupCancel(${J(p.id)})">İptal</button>` : ''}</div></td></tr>`;
 }
 async function saveRoute(id) {
   const s = byId(id), r = routeOf(s, { optimize: !!(ui.opt && ui.opt[id]) });
@@ -243,7 +243,7 @@ function pickupSuggest(id) {
     <td><b>${esc(c.s.plate)}</b><br><small>${VT[c.s.vtype].name}</small></td><td>${badge(c.s.status)}</td>
     <td>${c.ok ? `<span class="tag t-st">${ic('tamam')}Uygun</span>` : c.why.map(w => `<small class="late-t">${ic('uyari')}${esc(w)}</small>`).join('<br>')}${c.notes.map(n => `<br><small class="muted">${ic('kilit')}${esc(n)}</small>`).join('')}</td>
     <td>${c.ok ? `${c.stopNo}. durak · ~${hhmm(c.eta)}` : '—'}</td><td>${c.addKm != null ? '+' + fmt(c.addKm) + ' km' : '—'}</td>
-    <td>${c.ok ? `<button class="btn sm primary" onclick="pickupAssign(${J(p.id)},${J(c.s.id)},${c.notes.length ? 1 : 0})">Ata</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">Aktif araç yok. Talep beklemede kalır; yeni araç atandığında buradan seçebilirsiniz.</div>`}`);
+    <td>${c.ok ? `<button class="btn sm" onclick="pickupAssign(${J(p.id)},${J(c.s.id)},${c.notes.length ? 1 : 0})">Ata</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">Aktif araç yok. Talep beklemede kalır; yeni araç atandığında buradan seçebilirsiniz.</div>`}`);
 }
 async function pickupAssign(pid, sid, sealed) {
   const s = byId(sid);
@@ -272,7 +272,7 @@ function pickupForm() {
   ${d.dest === 'ADRES' ? `<div class="grid g3" style="margin-top:8px">${inp('destName', 'Varış firma / kişi', 'maxlength="80"')}<div><label>Varış konumu (enlem, boylam) *</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input value="${esc(d.dloc ?? '')}" placeholder="38.4600, 27.2100" inputmode="decimal" oninput="ui.pkDraft.dloc=this.value"><button type="button" class="btn sm" title="Haritadan seç / adresten bul" onclick="pickPickupLoc('dloc')">${ic('konum')}</button></div></div>${inp('dUntil', 'En geç teslim saati', 'type="time"')}</div>` : ''}
   ${inp('note', 'Not (şoför görür)', 'maxlength="300"').replace('<div>', '<div style="margin-top:12px">')}
   <div id="pkErr"></div>
-  <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn primary">Talebi oluştur ve araç öner</button></div></form>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn cta">Talebi oluştur ve araç öner</button></div></form>
   <p class="muted">${ic('konum')} düğmesiyle konumu haritada işaretleyin ya da adresten bulun. Google Haritalar’dan kopyalanan “38.4237, 27.1428” biçimi de kabul edilir.</p>`);
 }
 async function sendPickup() {
@@ -300,7 +300,7 @@ function routeSettingsCard() {
     <div><label>Kamyon süre katsayısı (yol verisine)</label><input name="truckFactor" type="number" step="0.05" min="1" max="2" value="${R.truckFactor}"></div>
     <div style="display:flex;align-items:flex-end"><label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" name="returnDepot" style="width:auto" ${R.returnDepot !== false ? 'checked' : ''}> Depoya dönüş hesaba katılsın</label></div>
     <div style="display:flex;align-items:flex-end"><label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" name="autoAssign" style="width:auto" ${S.autoAssign ? 'checked' : ''}> Alımları otomatik ata (onaysız)</label></div>
-    <div style="display:flex;align-items:flex-end"><button class="btn" style="width:100%">Kaydet</button></div>
+    <div style="display:flex;align-items:flex-end"><button class="btn cta">Kaydet</button></div>
   </form>
   <p class="muted" style="margin-bottom:0"><span>${S.road ? 'Mesafe ve süre yol ağından (OSRM · OpenStreetMap, ücretsiz) alınır; dışarıya yalnızca koordinat gider. Kamyonlar binek araçtan yavaş olduğu için süre kamyon katsayısıyla çarpılır. Yol verisi alınamazsa ortalama hız ve yol katsayısı kullanılır.' : 'Mesafe kuş uçuşu × yol katsayısı, süre ortalama hızla tahmin edilir (yol ağı verisi kapalı).'}</span> <span>Canlı trafik verisi kullanılmaz. Otomatik atama yalnızca mühürsüz ve sorunsuz uygun araç varsa çalışır; mühürlü araca alım her zaman ofis onayıyla eklenir.</span></p></div>`;
 }
@@ -326,7 +326,7 @@ function pickLoc(o) {
   <div id="pickMap" class="map" data-noi18n style="height:min(52vh,420px)"></div>
   <div class="row" style="justify-content:space-between;margin-top:10px">
     <span class="muted" id="pickTxt">${PICK.at ? `Seçili: ${PICK.at[0].toFixed(6)}, ${PICK.at[1].toFixed(6)}` : 'Haritada noktaya tıklayın; işaret sürüklenerek düzeltilebilir.'}</span>
-    <button class="btn primary" id="pickOk" onclick="pickClose(true)" ${PICK.at ? '' : 'disabled'}>Bu konumu kullan</button></div>
+    <button class="btn cta" id="pickOk" onclick="pickClose(true)" ${PICK.at ? '' : 'disabled'}>Bu konumu kullan</button></div>
   ${geo ? '<p class="muted" style="margin-bottom:0">Adres arama OpenStreetMap Nominatim ile yapılır: yazdığınız adres metni bu servise gönderilir. Sonucu haritada kontrol edin; gerekirse işareti kapıya / rampaya sürükleyin.</p>' : ''}`);
   loadLeaflet().then(okk => {
     const el = document.getElementById('pickMap'); if (!el) return;
@@ -400,7 +400,7 @@ function dispatchPanel(s) {
   if (!isDone(s) && !s.driverUserId && !pk.length && !s.route) return '';
   return `<div class="sub" style="margin:14px 0"><h3 style="margin-top:0" class="ih">${ic('rota')}Dağıtım</h3>
     <div class="row" style="justify-content:space-between"><span>${drvName(s) ? 'Şoför: <b>' + esc(drvName(s)) + '</b>' : '<span class="muted">Şoför atanmadı</span>'}${s.times.departed ? ' · Yola çıkış ' + fdt(s.times.departed) : ''}${s.times.emptied ? ' · Boşaltıldı ' + fdt(s.times.emptied) : ''}</span>
-      <div class="row">${s.status === 'SEVK' ? `<button class="btn sm" onclick="dAct(${J(s.id)},'depart')">Yola çıktı</button>` : ''}${['SEVK', 'YOLDA'].includes(s.status) ? `<button class="btn sm primary" onclick="markEmpty(${J(s.id)})">Boşaltıldı · beklemeye al</button>` : ''}<button class="btn sm ghost" onclick="closeModal();ui.dSel=${J(s.id)};go('dagitim')">Rotayı aç</button></div></div>
+      <div class="row">${s.status === 'SEVK' ? `<button class="btn sm" onclick="dAct(${J(s.id)},'depart')">Yola çıktı</button>` : ''}${['SEVK', 'YOLDA'].includes(s.status) ? `<button class="btn sm" onclick="markEmpty(${J(s.id)})">Boşaltıldı · beklemeye al</button>` : ''}<button class="btn sm ghost" onclick="closeModal();ui.dSel=${J(s.id)};go('dagitim')">Rotayı aç</button></div></div>
     ${s.emptyNote ? `<p class="muted" style="margin:6px 0 0">Boşaltma notu: ${esc(s.emptyNote)}</p>` : ''}
     ${isDone(s) ? `<p style="margin:8px 0 0">Teslimat: <b>${dv.length}/${s.orders.length}</b>${dv.length ? ' · ' + dv.map(o => `${esc(o.no)} <small class="muted">(${fdt(o.delivered.t)}${o.delivered.note ? ' · ' + esc(o.delivered.note) : ''})</small>`).join(', ') : ''}</p>` : ''}
     ${(s.reseals || []).length ? `<p style="margin:8px 0 0">${ic('muhur')}Mühür değişimleri: ${s.reseals.map(r => `${esc(r.old)} → <b>${esc(r.no)}</b> <small class="muted">(${esc(r.at)} · ${esc(r.who)} · ${fdt(r.t)})</small>`).join(', ')}</p>` : ''}
@@ -430,7 +430,7 @@ function vDriver() {
       ${s.status === 'YOLDA' ? `<button class="btn ${r.seq.length ? '' : 'primary'}" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Araç boşaldı · beklemeye al</button>` : ''}</div>
   </div>
   ${r.warnings.length && on ? `<div class="flash warn">${r.warnings.map(w => ic('uyari') + esc(w)).join('<br>')}</div>` : ''}
-  ${x ? nextStop(s, x, l, r.seq.length) : on ? `<div class="card"><div class="empty">${ill('yukleme-tamam', 200)}Tüm duraklar tamamlandı. Depoya dönüp “Araç boşaldı” ile kapatın.</div></div>` : ''}
+  ${x ? nextStop(s, x, l, r.seq.length) : on ? `<div class="card"><div class="empty">${ill('yukleme-tamam', 220)}Tüm duraklar tamamlandı. Depoya dönüp “Araç boşaldı” ile kapatın.</div></div>` : ''}
   ${r.seq.length ? `<div class="card"><div class="card-h"><h2>${ic('konum')}Rota</h2><span class="muted">~${fmt(r.km)} km · bitiş ~${hhmm(r.end)}</span></div><div id="mapSlot" class="map"></div>
     <ol class="stops">${r.seq.map((y, i) => { const g = r.legs[i]; return `<li class="${i === 0 ? 'now' : ''}${g.late > 0.5 ? ' late' : ''}"><span class="rnum k-${y.kind}${y.prio === 'ACIL' ? ' acil' : ''}">${i + 1}</span><div><b>${esc(y.label)}</b> ${prioTag(y.prio)}<br><small>${KIND[y.kind]} · ~${hhmm(g.arr)}${win(y) !== '—' ? ' · pencere ' + win(y) : ''}${g.late > 0.5 ? ` · <span class="late-t">${Math.round(g.late)} dk geç</span>` : ''}</small></div></li>`; }).join('')}</ol></div>` : ''}
   ${loadCard(s)}`;
@@ -481,7 +481,7 @@ function driverRequest(id, ref) {
     <label>Konu</label><div class="row">${Object.entries(DRIVER_REQ).map(([k, v], i) => `<label class="row" style="margin:0;color:var(--ink)"><input type="radio" name="type" value="${k}" ${i ? '' : 'checked'} style="width:auto"> ${v}</label>`).join('')}</div>
     <label style="margin-top:12px">Durak / sipariş</label><input name="ref" value="${esc(ref || '')}" maxlength="40" placeholder="ör. SIP-1001">
     <label style="margin-top:12px">Açıklama</label><input name="note" maxlength="300" placeholder="ör. alıcı 14:00'ten sonra teslim almak istiyor">
-    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn primary">Gönder</button></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn cta">Gönder</button></div>
   </form>`);
 }
 async function sendDriverReq(id, f) { const r = await dAct(id, 'request', { type: f.type.value, ref: f.ref.value, note: f.note.value }); if (r && r.type !== 'err') closeModal(); }
@@ -585,7 +585,7 @@ function labelCard() {
     <div><label>Etiket boyutu</label><select name="size">${Object.entries(LBL_NAME).map(([k, v]) => `<option value="${k}" ${c.size === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     <div><label>Yazdırma yöntemi</label><select name="method">${Object.entries(LBL_METHOD).map(([k, v]) => `<option value="${k}" ${c.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     <div><label>Koyuluk düzeltmesi (ZPL · −30…30)</label><input name="darkness" type="number" min="-30" max="30" value="${c.darkness || 0}"></div>
-    <div style="display:flex;align-items:flex-end;gap:8px"><button class="btn" style="flex:1">Kaydet</button><button type="button" class="btn ghost" onclick="testLabel()">Test etiketi</button></div>
+    <div style="display:flex;align-items:flex-end;gap:8px"><button class="btn cta">Kaydet</button><button type="button" class="btn ghost" onclick="testLabel()">${ic('yazici')}Test etiketi</button></div>
   </form>
   <details class="isec" style="margin-top:12px"><summary><b>Kurulum notları</b><span class="muted">GK420d</span></summary><div style="padding:0 16px 12px">
     <ol style="margin:0;padding-left:18px;line-height:1.6">
