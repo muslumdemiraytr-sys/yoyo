@@ -5,7 +5,7 @@
    - Kalıcı depo (store.js): DATABASE_URL varsa PostgreSQL, yoksa data/ klasörü
    - Fotoğraf kanıtları SHA-256 parmak iziyle saklanır
    - Canlı güncelleme: Server-Sent Events (/api/events)
-   - Rol tabanlı yetki: ofis / yuklemeci / forklift (PIN ile giriş)
+   - Rol tabanlı yetki: ofis / yuklemeci / forklift / sofor (PIN ile giriş)
    ========================================================= */
 const http = require('http'), https = require('https'), fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os');
 const E = require('./public/engine.js');
@@ -31,8 +31,12 @@ const checkPin = (pin, h) => {
   catch (e) { return false; }
 };
 const uid = p => p + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
-const { norm, fmt, pct, VT, PHOTO_STAGES, TOL, isSSCC, scanKey, gs1Check, live, openIssues, ISSUE } = E;
-const DEFAULT_SETTINGS = { gs1Prefix: '', gs1Ext: '0', ssccNext: 1 };
+const { norm, fmt, pct, VT, PHOTO_STAGES, TOL, isSSCC, scanKey, gs1Check, live, openIssues, ISSUE, isDone, hasLoc } = E;
+// label: etiket yazıcısı (Zebra GK420d: 203 dpi, en fazla 104 mm genişlik, direkt termal)
+const LABEL_SIZES = ['100x150', '100x100', '102x76', '100x50'];
+const DEFAULT_SETTINGS = { gs1Prefix: '', gs1Ext: '0', ssccNext: 1, depot: null, route: Object.assign({}, E.ROUTE_DEF), autoAssign: false, pickupNext: 1,
+  label: { size: '100x150', method: 'tarayici', darkness: 0 } };
+const ROLES = ['ofis', 'yuklemeci', 'forklift', 'sofor'];
 
 /* ---------- veri ---------- */
 function seed() {
@@ -49,16 +53,19 @@ function seed() {
       { id: 'U1', name: 'Ofis Yöneticisi', role: 'ofis', pin: hashPin(ADMIN_PIN), active: true },
       { id: 'U2', name: 'Ahmet Yılmaz', role: 'yuklemeci', pin: hashPin('1111'), active: true },
       { id: 'U3', name: 'Mehmet Kaya', role: 'yuklemeci', pin: hashPin('2222'), active: true },
-      { id: 'U4', name: 'Ali Forklift', role: 'forklift', pin: hashPin('3333'), active: true }
+      { id: 'U4', name: 'Ali Forklift', role: 'forklift', pin: hashPin('3333'), active: true },
+      { id: 'U5', name: 'Hasan Şoför', role: 'sofor', pin: hashPin('4444'), active: true }
     ],
-    shipments: []
+    shipments: [], pickups: []
   };
   if (!SEED_DEMO) { d.users = d.users.slice(0, 1); return d; }
   d.shipments.push(newShipment(d, { plate: '34 YYO 101', vtype: 'tir', loaderId: 'U2', seal: 'MH-778201', tare: 14500,
-    orders: [{ no: 'SIP-1001', customer: 'Ege Market Dağıtım', lines: [{ pid: 'P1', qty: 6 }, { pid: 'P2', qty: 4 }, { pid: 'P4', qty: 4 }] },
-             { no: 'SIP-1002', customer: 'Anadolu Yapı Market', lines: [{ pid: 'P3', qty: 2 }, { pid: 'P5', qty: 4 }] }] }, 'Sistem'));
+    orders: [{ no: 'SIP-1001', customer: 'Ege Market Dağıtım', city: 'İzmir', lat: 38.4622, lng: 27.216, windowStart: '09:00', windowEnd: '12:00', lines: [{ pid: 'P1', qty: 6 }, { pid: 'P2', qty: 4 }, { pid: 'P4', qty: 4 }] },
+             { no: 'SIP-1002', customer: 'Anadolu Yapı Market', city: 'İzmir', lat: 38.4269, lng: 27.417, priority: 'ACIL', exactTime: '11:00', lines: [{ pid: 'P3', qty: 2 }, { pid: 'P5', qty: 4 }] }] }, 'Sistem'));
   d.shipments.push(newShipment(d, { plate: '06 YYO 202', vtype: 'kamyon', loaderId: 'U3', seal: 'MH-778202', tare: 7500,
-    orders: [{ no: 'SIP-1003', customer: 'Karadeniz Toptan', lines: [{ pid: 'P4', qty: 6 }, { pid: 'P6', qty: 4 }] }] }, 'Sistem'));
+    orders: [{ no: 'SIP-1003', customer: 'Karadeniz Toptan', city: 'İzmir', lat: 38.492, lng: 27.057, lines: [{ pid: 'P4', qty: 6 }, { pid: 'P6', qty: 4 }] }] }, 'Sistem'));
+  d.shipments[0].driverUserId = 'U5';
+  d.settings = { depot: { name: 'Merkez depo', lat: 38.438, lng: 27.233 } };
   return d;
 }
 /* ---------- GS1 / SSCC ----------
@@ -175,7 +182,7 @@ const ok = msg => ({ type: 'ok', msg }), err = msg => ({ type: 'err', msg }), wa
 const todayTR = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
 const hasAdr = orders => (orders || []).some(o => (o.lines || []).some(l => { const p = db.products.find(x => x.id === l.pid); return p && p.adr; }));
 // Diğer araçlarda (birinci veya ikinci mühür olarak) kullanılmış mühürler
-const usedSeals = except => new Set(db.shipments.filter(x => x !== except).flatMap(x => [x.seal, x.info && x.info.seal2]).filter(Boolean));
+const usedSeals = except => new Set(db.shipments.filter(x => x !== except).flatMap(x => [x.seal, x.info && x.info.seal2, ...(x.reseals || []).map(r => r.no)]).filter(Boolean));
 function infoErrors(info, ctx, except) {
   const e = E.validateInfo(info, Object.assign({ today: todayTR() }, ctx)).errors;
   if (info.seal2 && usedSeals(except).has(info.seal2)) e.push('İkinci mühür numarası başka bir araçta kullanılmış.');
@@ -195,13 +202,18 @@ function view(u) {
   let sh = db.shipments;
   if (u.role === 'yuklemeci') sh = sh.filter(s => s.loaderId === u.id);
   else if (u.role === 'forklift') sh = sh.filter(s => s.status === 'YUKLENIYOR');
+  else if (u.role === 'sofor') sh = sh.filter(s => s.driverUserId === u.id);
   // Mühür numarası sahada fiziksel mühürden okunmalı: ofis dışındakilere gösterilmez
   // Kişisel ve ticari bilgiler (TCKN, VKN, ofis notu) yalnızca ofiste kalır (KVKK)
   if (u.role !== 'ofis') sh = sh.map(s => {
-    const info = pubInfo(s.info || {}); if (s.status !== 'SEVK') delete info.seal2;
-    return Object.assign({}, s, { seal: s.status === 'SEVK' ? s.seal : null, info, orders: s.orders.map(pubOrder) });
+    const info = pubInfo(s.info || {}); if (!isDone(s)) delete info.seal2;
+    // şoför teslim alacak kişiye ulaşabilmeli: kendi aracındaki siparişlerin iletişim bilgisi gösterilir
+    return Object.assign({}, s, { seal: isDone(s) ? s.seal : null, info, orders: u.role === 'sofor' ? s.orders : s.orders.map(pubOrder) });
   });
-  return { me: pubUser(u), products: db.products, users: db.users.map(pubUser), shipments: sh, version, demo: DEMO,
+  const ids = new Set(sh.map(s => s.id));
+  const pickups = u.role === 'ofis' ? db.pickups : db.pickups.filter(p => ids.has(p.shipId));
+  return { me: pubUser(u), products: db.products, users: db.users.map(pubUser), shipments: sh, pickups, version, demo: DEMO,
+    settings: { depot: db.settings.depot, route: db.settings.route, autoAssign: db.settings.autoAssign, label: db.settings.label },
     gs1: u.role === 'ofis' ? { prefix: db.settings.gs1Prefix, ext: db.settings.gs1Ext, next: db.settings.ssccNext } : undefined };
 }
 
@@ -236,7 +248,7 @@ function validateNew(d) {
       }));
     }
   }
-  if (db.shipments.some(s => s.plate === norm(d.plate) && s.status !== 'SEVK')) e.push('Bu plakanın tamamlanmamış bir görevi var.');
+  if (db.shipments.some(s => s.plate === norm(d.plate) && !isDone(s))) e.push('Bu plakanın tamamlanmamış bir görevi var.');
   if (usedSeals().has(norm(d.seal))) e.push('Bu mühür numarası daha önce kullanılmış.');
   if (d.info != null && (typeof d.info !== 'object' || Array.isArray(d.info))) e.push('Araç bilgileri geçersiz.');
   else e.push(...infoErrors(E.cleanInfo(d.info), { plate: d.plate, seal: d.seal, adr: hasAdr(d.orders) }));
@@ -281,6 +293,51 @@ function importProducts(rows) {
     else { db.products.push(Object.assign({ id: nextProductId() }, d)); created++; }
   }
   return { errors, created, updated };
+}
+
+/* ---------- yük alım talepleri (V2) ----------
+   Ofis alım talebini girer; sistem kapasitesi (her duraktan sonra), uyumluluğu ve rotaya etkisi en uygun aracı önerir.
+   Varsayılan: öneriyi ofis onaylar (Dağıtım → Alım talepleri). Ayarlardan otomatik atama açılabilir. */
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const num = v => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
+function cleanPickup(b) {
+  const t = (v, n) => String(v ?? '').trim().slice(0, n), e = [];
+  const p = { customer: t(b.customer, 80), address: t(b.address, 160), city: t(b.city, 40), contactName: t(b.contactName, 60), contactPhone: t(b.contactPhone, 20),
+    lat: num(b.lat), lng: num(b.lng), readyAt: t(b.readyAt, 5), until: t(b.until, 5), priority: E.SEL.priority[b.priority] ? b.priority : 'NORMAL',
+    qty: Math.round(num(b.qty) || 0), l: num(b.l), w: num(b.w), h: num(b.h), kg: num(b.kg), stack: !!b.stack, adr: E.SEL.adr[b.adr] ? b.adr : '', food: !!b.food, cold: !!b.cold,
+    note: t(b.note, 300), dest: b.dest === 'ADRES' ? 'ADRES' : 'DEPO', destName: t(b.destName, 80), destAddress: t(b.destAddress, 160), dlat: num(b.dlat), dlng: num(b.dlng), dUntil: t(b.dUntil, 5),
+    serviceMin: num(b.serviceMin) };
+  if (!p.customer) e.push('Alım yapılacak firma / kişi adını girin.');
+  if (!p.address && p.lat == null) e.push('Alım adresini ya da konumunu girin.');
+  if ((p.lat == null) !== (p.lng == null) || (p.lat != null && !(Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180))) e.push('Alım konumu için geçerli enlem ve boylam girin.');
+  if (!(p.qty >= 1 && p.qty <= 500)) e.push('Parça / palet sayısı 1–500 arası olmalı.');
+  if (!(p.l > 0 && p.w > 0 && p.h > 0 && p.l <= 1400 && p.w <= 260 && p.h <= 300)) e.push('Ölçüleri (cm) girin: boy ≤ 1400, en ≤ 260, yükseklik ≤ 300.');
+  if (!(p.kg > 0 && p.kg <= 30000)) e.push('Parça başına ağırlığı (kg) girin.');
+  for (const k of ['readyAt', 'until', 'dUntil']) if (p[k] && !TIME.test(p[k])) e.push('Saatleri SS:DD biçiminde girin.');
+  if (p.readyAt && p.until && p.until <= p.readyAt) e.push('Alım için son saat, hazır olma saatinden sonra olmalı.');
+  if (p.dest === 'ADRES' && (p.dlat == null || p.dlng == null)) e.push('Varış adresine teslim için varışın enlem ve boylamını girin.');
+  if (p.serviceMin != null && !(p.serviceMin >= 1 && p.serviceMin <= 600)) e.push('Yükleme süresi 1–600 dakika olmalı.');
+  if (p.adr && p.food) e.push('Aynı yük hem gıda hem tehlikeli madde olamaz.');
+  Object.keys(p).forEach(k => { if (p[k] === '' || p[k] === null) delete p[k]; });
+  return { p, e };
+}
+// Yükleme başlamadan: rotadaki teslimat sırası yükleme planına aktarılır (ilk teslimat kapı tarafına). Plan kurulamazsa hata döner.
+function applyStopSeq(s, ids) {
+  const del = ids.filter(i => i.startsWith('O:')).map(i => i.slice(2));
+  const next = s.orders.map(o => { const k = del.indexOf(o.no), c = Object.assign({}, o); if (k >= 0) c.stopSeq = k + 1; else delete c.stopSeq; return c; });
+  const pl = E.makePlan(s.units, db.products, s.vtype, next);
+  if (pl.unplaced || pl.overweight) return 'Bu sırayla yükleme planı kurulamıyor: ' + pl.warnings.join(' ');
+  s.orders = next; return null;
+}
+function assignPickup(p, s, who) {
+  const f = E.pickupFit(p, s, db.products, db.pickups, db.settings);
+  if (!f.ok) return f.why.join(' ');
+  Object.assign(p, { status: 'ATANDI', shipId: s.id, assignedAt: Date.now() }); delete p.reason;
+  p.log.push({ t: Date.now(), who, msg: `${s.plate} aracına atandı (rotada ${f.stopNo}. durak, +${fmt(f.addKm)} km).` });
+  s.route = { seq: f.route.seq.map(x => x.id), at: Date.now(), by: who, km: Math.round(f.route.km) };
+  if (['ATANDI', 'HAZIR'].includes(s.status)) applyStopSeq(s, s.route.seq);
+  log(s, who, `ALIM EKLENDİ: ${p.no} · ${p.customer} · ${p.qty} parça (${f.stopNo}. durak, +${fmt(f.addKm)} km).${f.notes.length ? ' ' + f.notes.join(' ') : ''}`, f.notes.length ? 'warn' : 'info');
+  return null;
 }
 
 /* ---------- saha işlemleri ---------- */
@@ -422,7 +479,7 @@ const ACTIONS = {
     const ld = db.users.find(x => x.id === b.loaderId && x.role === 'yuklemeci' && x.active);
     const e = [];
     if (!plate) e.push('Plaka girin.'); if (!seal) e.push('Mühür numarası girin.'); if (!VT[vtype]) e.push('Araç tipi geçersiz.'); if (!ld) e.push('Geçerli bir yüklemeci seçin.');
-    if (db.shipments.some(x => x !== s && x.plate === plate && x.status !== 'SEVK')) e.push('Bu plakanın tamamlanmamış başka bir görevi var.');
+    if (db.shipments.some(x => x !== s && x.plate === plate && !isDone(x))) e.push('Bu plakanın tamamlanmamış başka bir görevi var.');
     if (usedSeals(s).has(seal)) e.push('Bu mühür numarası başka bir araçta kullanılmış.');
     const info = b.info === undefined ? (s.info || {}) : E.cleanInfo(b.info);
     // Plaka biçimi yalnızca plaka değiştiyse denetlenir (eski kayıtlar bozulmasın)
@@ -479,6 +536,111 @@ const ACTIONS = {
     s.status = 'HAZIR';
     log(s, u.name, `YÜKLEME GERİ ALINDI: ${reason} (${n} yerleştirilmiş birim boşaltılacak; fotoğraflar arşivlendi).`, 'err');
     return ok('Yükleme geri alındı. Araç bilgilerini düzenleyip yüklemeyi yeniden başlatabilirsiniz.');
+  } },
+
+  /* ---------- dağıtım (V2) ---------- */
+  // Ofis: araca şoför ata (şoför kendi ekranında rotayı görür)
+  setDriver: { roles: ['ofis'], fn(s, u, b) {
+    if (s.status === 'BOS') return err('Boşaltılmış araca şoför atanamaz.');
+    const d = b.driverUserId ? db.users.find(x => x.id === b.driverUserId && x.role === 'sofor' && x.active) : null;
+    if (b.driverUserId && !d) return err('Geçerli bir şoför seçin.');
+    if ((s.driverUserId || null) === (d ? d.id : null)) return warn('Değişiklik yok.');
+    s.driverUserId = d ? d.id : null; s.driver = d ? d.name : null;
+    log(s, u.name, d ? `Şoför atandı: ${d.name}.` : 'Şoför ataması kaldırıldı.', 'info');
+    return ok(d ? `${d.name} şoför olarak atandı.` : 'Şoför ataması kaldırıldı.');
+  } },
+  // Ofis: rota sırasını kaydet. Yükleme başlamadıysa teslim sırası yükleme planına da aktarılır (ilk durak kapıya).
+  route: { roles: ['ofis'], fn(s, u, b) {
+    const ids = Array.isArray(b.seq) ? b.seq.map(String).slice(0, 200) : null;
+    if (!ids || !ids.length) return err('Rota boş.');
+    const valid = new Set([...s.orders.filter(o => !o.delivered).map(o => 'O:' + o.no), ...db.pickups.filter(p => p.shipId === s.id).flatMap(p => ['P:' + p.id, 'X:' + p.id])]);
+    if (ids.some(i => !valid.has(i)) || new Set(ids).size !== ids.length) return err('Rota bu aracın duraklarıyla eşleşmiyor. Sayfayı yenileyip tekrar deneyin.');
+    const pre = ['ATANDI', 'HAZIR'].includes(s.status);
+    if (pre) { const e = applyStopSeq(s, ids); if (e) return err(e); }
+    s.route = { seq: ids, at: Date.now(), by: u.name, km: +b.km || null };
+    log(s, u.name, `Rota kaydedildi (${ids.length} durak${b.km ? ', ~' + fmt(b.km) + ' km' : ''})${pre ? '; teslim sırası yükleme planına aktarıldı' : '; şoföre bildirildi'}.`, 'info');
+    return ok(pre ? 'Rota kaydedildi; teslim sırası yükleme planına aktarıldı.' : 'Rota güncellendi; şoför ekranına bildirildi.');
+  } },
+  // Araç depodan çıktı (ofis ya da şoför)
+  depart: { roles: ['ofis', 'sofor'], fn(s, u) {
+    if (s.status !== 'SEVK') return err('Yalnızca sevke hazır araç yola çıkabilir.');
+    s.status = 'YOLDA'; s.times.departed = Date.now(); s.pos = hasLoc(db.settings.depot) ? { lat: db.settings.depot.lat, lng: db.settings.depot.lng } : null;
+    log(s, u.name, 'Araç depodan çıktı, dağıtımda.', 'ok');
+    return ok(`${s.plate} dağıtımda.`);
+  } },
+  // Şoför / ofis: sipariş teslim edildi
+  deliver: { roles: ['ofis', 'sofor'], fn(s, u, b) {
+    if (!['SEVK', 'YOLDA'].includes(s.status)) return err('Araç dağıtımda değil.');
+    const o = s.orders.find(x => x.no === norm(b.no)); if (!o) return err('Sipariş bu araçta değil.');
+    if (o.delivered) return warn(`${o.no} zaten teslim edildi.`);
+    if (s.status === 'SEVK') { s.status = 'YOLDA'; s.times.departed = Date.now(); log(s, u.name, 'Araç dağıtımda (ilk teslimatla).', 'info'); }
+    const note = String(b.note || '').trim().slice(0, 300);
+    o.delivered = { t: Date.now(), who: u.name, note };
+    if (hasLoc(o)) s.pos = { lat: o.lat, lng: o.lng };
+    log(s, u.name, `TESLİM: ${o.no} · ${o.shipToName || o.customer}${note ? ' · ' + note : ''}`, 'ok');
+    const left = s.orders.filter(x => !x.delivered).length;
+    return ok(left ? `${o.no} teslim edildi. Kalan ${left} teslimat.` : `${o.no} teslim edildi. Tüm teslimatlar tamam.`);
+  } },
+  // Şoför / ofis: alım noktasında yük araca alındı. Mühürlü araçta yeni mühür numarası zorunlu.
+  pickup: { roles: ['ofis', 'sofor'], fn(s, u, b) {
+    const p = db.pickups.find(x => x.id === b.pid && x.shipId === s.id);
+    if (!p || p.status !== 'ATANDI') return err('Bu araca atanmış bekleyen alım yok.');
+    if (!['SEVK', 'YOLDA'].includes(s.status)) return err('Araç dağıtımda değil.');
+    // sevk edilen araç her zaman mühürlüdür
+    const ns = norm(b.newSeal), note = String(b.note || '').trim().slice(0, 300);
+    if (!ns) return err('Araç mühürlü: alımdan sonra takılan yeni mühür numarasını girin.');
+    if (ns && (usedSeals().has(ns) || (s.reseals || []).some(r => r.no === ns))) return err('Bu mühür numarası daha önce kullanılmış.');
+    if (s.status === 'SEVK') { s.status = 'YOLDA'; s.times.departed = Date.now(); }
+    const old = (s.reseals && s.reseals.length) ? s.reseals[s.reseals.length - 1].no : s.seal;
+    if (ns) s.reseals = (s.reseals || []).concat([{ old, no: ns, t: Date.now(), who: u.name, at: p.no }]);
+    p.status = 'ALINDI'; p.pickedAt = Date.now(); p.log.push({ t: Date.now(), who: u.name, msg: `Alındı (${s.plate})${ns ? ' · yeni mühür ' + ns : ''}${note ? ' · ' + note : ''}` });
+    if (hasLoc(p)) s.pos = { lat: p.lat, lng: p.lng };
+    log(s, u.name, `ALIM: ${p.no} · ${p.customer} · ${p.qty} parça, ${fmt(E.pickupLoad(p, VT[s.vtype]).kg)} kg${ns ? ` · mühür ${old} → ${ns}` : ''}${note ? ' · ' + note : ''}`, 'ok');
+    return ok(`${p.no} araca alındı.${ns ? ' Yeni mühür ' + ns + ' kaydedildi.' : ''}`);
+  } },
+  // Şoför / ofis: alınan yük varış adresine (ya da depoya) bırakıldı
+  drop: { roles: ['ofis', 'sofor'], fn(s, u, b) {
+    const p = db.pickups.find(x => x.id === b.pid && x.shipId === s.id);
+    if (!p || p.status !== 'ALINDI') return err('Bu araçta teslim edilecek alınmış yük yok.');
+    p.status = 'TESLIM'; p.droppedAt = Date.now(); p.log.push({ t: Date.now(), who: u.name, msg: `Teslim edildi: ${p.dest === 'ADRES' ? p.destName || 'varış adresi' : 'depo'}` });
+    if (p.dest === 'ADRES' && hasLoc({ lat: p.dlat, lng: p.dlng })) s.pos = { lat: p.dlat, lng: p.dlng };
+    log(s, u.name, `ALIM TESLİM: ${p.no} → ${p.dest === 'ADRES' ? p.destName || 'varış adresi' : 'depo'}`, 'ok');
+    return ok(`${p.no} teslim edildi.`);
+  } },
+  // Ofis / şoför: araç dağıtımda boşaltıldı → beklemeye alınır (plaka yeni göreve atanabilir)
+  empty: { roles: ['ofis', 'sofor'], fn(s, u, b) {
+    if (!['SEVK', 'YOLDA'].includes(s.status)) return err('Yalnızca sevke hazır ya da dağıtımdaki araç boşaltıldı olarak işaretlenebilir.');
+    const note = String(b.note || '').trim().slice(0, 300), left = s.orders.filter(o => !o.delivered).map(o => o.no);
+    // depoya gelecek alınmış yük, araç depoda boşaltılınca teslim edilmiş sayılır; başka adrese gidecek yük açıklama ister
+    const onboard = db.pickups.filter(p => p.shipId === s.id && p.status === 'ALINDI' && p.dest === 'ADRES');
+    const toDepot = db.pickups.filter(p => p.shipId === s.id && p.status === 'ALINDI' && p.dest !== 'ADRES');
+    if ((left.length || onboard.length) && !note) return err(`Teslim edilmemiş ${left.length ? 'sipariş (' + left.join(', ') + ')' : ''}${left.length && onboard.length ? ' ve ' : ''}${onboard.length ? 'araçta alınmış yük (' + onboard.map(p => p.no).join(', ') + ')' : ''} var. Boşaltıldı demek için açıklama yazın.`);
+    const t = Date.now();
+    s.orders.forEach(o => { if (!o.delivered) o.delivered = { t, who: u.name, note: 'Araç boşaltıldı olarak kapatıldı' + (note ? ' · ' + note : ''), bulk: true }; });
+    onboard.forEach(p => { p.status = 'TESLIM'; p.droppedAt = t; p.log.push({ t, who: u.name, msg: 'Araç boşaltıldı olarak kapatıldı' + (note ? ' · ' + note : '') }); });
+    toDepot.forEach(p => { p.status = 'TESLIM'; p.droppedAt = t; p.log.push({ t, who: u.name, msg: 'Depoya teslim edildi (araç boşaltıldı).' }); });
+    const back = db.pickups.filter(p => p.shipId === s.id && p.status === 'ATANDI');
+    back.forEach(p => { p.status = 'BEKLIYOR'; p.shipId = null; p.reason = `${s.plate} boşaltıldı; yeni araç bekleniyor.`; p.log.push({ t, who: u.name, msg: `${s.plate} beklemeye alındı; alım yeniden araç bekliyor.` }); });
+    s.status = 'BOS'; s.times.emptied = t; s.emptyNote = note || null;
+    if (!s.times.departed) s.times.departed = t;
+    log(s, u.name, `Araç dağıtımda BOŞALTILDI, beklemeye alındı${note ? ' · ' + note : ''}${back.length ? ` · ${back.length} alım yeniden araç bekliyor` : ''}.`, 'ok');
+    return ok(`${s.plate} boşaltıldı · beklemede. Plaka yeni göreve atanabilir.${back.length ? ` ${back.length} alım talebi yeniden araç bekliyor.` : ''}`);
+  } },
+  // Şoför: ofise sorun / değişiklik talebi
+  request: { roles: ['sofor'], fn(s, u, b) {
+    const T = E.DRIVER_REQ; if (!T[b.type]) return err('Talep türünü seçin.');
+    const note = String(b.note || '').trim().slice(0, 300);
+    if (b.type === 'diger' && !note) return err('“Diğer” için açıklama yazın.');
+    const r = { id: uid('R'), type: b.type, note, ref: String(b.ref || '').slice(0, 40), t: Date.now(), who: u.name, open: true };
+    s.requests = (s.requests || []).concat([r]);
+    log(s, u.name, `ŞOFÖR TALEBİ: ${T[b.type]}${r.ref ? ' · ' + r.ref : ''}${note ? ' · ' + note : ''}`, 'warn');
+    return ok('Talebiniz ofise iletildi.');
+  } },
+  closeRequest: { roles: ['ofis'], fn(s, u, b) {
+    const r = (s.requests || []).find(x => x.id === b.rid && x.open); if (!r) return warn('Açık talep bulunamadı.');
+    r.open = false; r.closedBy = u.name; r.closedAt = Date.now(); r.answer = String(b.note || '').trim().slice(0, 300);
+    log(s, u.name, `Şoför talebi yanıtlandı: ${E.DRIVER_REQ[r.type]}${r.answer ? ' · ' + r.answer : ''}`, 'info');
+    return ok('Talep kapatıldı.');
   } }
 };
 
@@ -549,9 +711,64 @@ async function api(req, res, url) {
   mm = /^\/api\/shipments\/([\w-]+)$/.exec(p);
   if (mm && m === 'DELETE') {
     const s = db.shipments.find(x => x.id === mm[1]); if (!s) return send(res, 404, { error: 'Bulunamadı' });
-    db.shipments = db.shipments.filter(x => x !== s); await changed();
+    db.shipments = db.shipments.filter(x => x !== s);
+    db.pickups.filter(x => x.shipId === s.id && x.status === 'ATANDI').forEach(x => { x.status = 'BEKLIYOR'; x.shipId = null; x.reason = `${s.plate} kaydı silindi; yeni araç bekleniyor.`; x.log.push({ t: Date.now(), who: u.name, msg: x.reason }); });
+    await changed();
     await store.deletePhotos(s.id);
     return send(res, 200, { ok: true });
+  }
+  if (p === '/api/pickups' && m === 'POST') {
+    const { p: x, e } = cleanPickup(await body(req, 20000)); if (e.length) return send(res, 200, { errors: e });
+    const pk = Object.assign(x, { id: uid('A'), no: 'AL-' + String(db.settings.pickupNext++).padStart(4, '0'), status: 'BEKLIYOR', createdAt: Date.now(), log: [{ t: Date.now(), who: u.name, msg: 'Alım talebi oluşturuldu.' }] });
+    db.pickups.push(pk);
+    let msg = `${pk.no} oluşturuldu.`;
+    const best = E.suggestPickup(pk, db.shipments, db.products, db.pickups, db.settings)[0];
+    if (!best || !best.ok) { pk.reason = best ? `Uygun araç yok: ${best.s.plate} · ${best.why.join(' ')}` : 'Uygun araç yok: aktif araç bulunmuyor.'; msg += ' Uygun araç yok; talep beklemede, ofis uyarıldı.'; }
+    else if (db.settings.autoAssign && !best.notes.length) { const r = assignPickup(pk, best.s, 'Sistem (otomatik atama)'); msg += r ? ' ' + r : ` ${best.s.plate} aracına otomatik atandı.`; }
+    else msg += ` Önerilen araç: ${best.s.plate} (+${fmt(best.addKm)} km). Onaylamak için “Ata” düğmesini kullanın.`;
+    await changed(); return send(res, 200, { ok: true, id: pk.id, msg });
+  }
+  mm = /^\/api\/pickups\/([\w-]+)\/(assign|unassign|cancel)$/.exec(p);
+  if (mm && m === 'POST') {
+    const pk = db.pickups.find(x => x.id === mm[1]); if (!pk) return send(res, 404, { error: 'Alım talebi bulunamadı.' });
+    const b = await body(req, 10000);
+    if (mm[2] === 'assign') {
+      if (pk.status !== 'BEKLIYOR') return send(res, 200, { errors: ['Yalnızca araç bekleyen talep atanabilir.'] });
+      const s = db.shipments.find(x => x.id === b.shipId && x.status !== 'BOS'); if (!s) return send(res, 200, { errors: ['Araç bulunamadı ya da boşaltılmış.'] });
+      const r = assignPickup(pk, s, u.name); if (r) return send(res, 200, { errors: [r] });
+    } else if (mm[2] === 'unassign') {
+      if (pk.status !== 'ATANDI') return send(res, 200, { errors: ['Talep bir araca atanmış değil ya da yük zaten alındı.'] });
+      const s = db.shipments.find(x => x.id === pk.shipId);
+      if (s) { if (s.route) s.route = Object.assign({}, s.route, { seq: s.route.seq.filter(i => i !== 'P:' + pk.id && i !== 'X:' + pk.id), at: Date.now(), by: u.name }); log(s, u.name, `Alım araçtan çıkarıldı: ${pk.no}.`, 'warn'); }
+      pk.status = 'BEKLIYOR'; pk.shipId = null; pk.log.push({ t: Date.now(), who: u.name, msg: 'Araçtan çıkarıldı.' });
+    } else {
+      if (!['BEKLIYOR', 'ATANDI'].includes(pk.status)) return send(res, 200, { errors: ['Alınmış yük iptal edilemez.'] });
+      const s = db.shipments.find(x => x.id === pk.shipId);
+      if (s && s.route) { s.route = Object.assign({}, s.route, { seq: s.route.seq.filter(i => i !== 'P:' + pk.id && i !== 'X:' + pk.id), at: Date.now(), by: u.name }); log(s, u.name, `Alım iptal edildi: ${pk.no}.`, 'warn'); }
+      pk.status = 'IPTAL'; pk.shipId = null; pk.log.push({ t: Date.now(), who: u.name, msg: 'İptal edildi' + (b.reason ? ': ' + String(b.reason).slice(0, 200) : '.') });
+    }
+    await changed(); return send(res, 200, { ok: true });
+  }
+  if (p === '/api/settings/route' && m === 'POST') {
+    const b = await body(req, 10000), e = [];
+    const lat = num(b.lat), lng = num(b.lng), speed = num(b.speed), rf = num(b.roadFactor), sv = num(b.service);
+    if ((lat == null) !== (lng == null) || (lat != null && !(Math.abs(lat) <= 90 && Math.abs(lng) <= 180))) e.push('Depo konumu için geçerli enlem ve boylam girin.');
+    if (!(speed >= 10 && speed <= 120)) e.push('Ortalama hız 10–120 km/sa olmalı.');
+    if (!(rf >= 1 && rf <= 2.5)) e.push('Yol katsayısı 1,0–2,5 arası olmalı.');
+    if (!(sv >= 1 && sv <= 240)) e.push('Varsayılan durak süresi 1–240 dakika olmalı.');
+    if (e.length) return send(res, 200, { errors: e });
+    db.settings.depot = lat == null ? null : { name: String(b.name || 'Depo').trim().slice(0, 60) || 'Depo', lat, lng };
+    db.settings.route = { speed, roadFactor: rf, service: sv, returnDepot: b.returnDepot !== false };
+    db.settings.autoAssign = !!b.autoAssign;
+    await changed(); return send(res, 200, { ok: true });
+  }
+  if (p === '/api/settings/label' && m === 'POST') {
+    const b = await body(req, 10000);
+    if (!LABEL_SIZES.includes(b.size)) return send(res, 200, { errors: ['Etiket boyutu geçersiz.'] });
+    if (!['tarayici', 'zpl', 'browserprint'].includes(b.method)) return send(res, 200, { errors: ['Yazdırma yöntemi geçersiz.'] });
+    const dk = Math.round(num(b.darkness) || 0); if (dk < -30 || dk > 30) return send(res, 200, { errors: ['Koyuluk ayarı −30…30 arası olmalı.'] });
+    db.settings.label = { size: b.size, method: b.method, darkness: dk };
+    await changed(); return send(res, 200, { ok: true });
   }
   if (p === '/api/settings/gs1' && m === 'POST') {
     const b = await body(req, 10000);
@@ -593,7 +810,7 @@ async function api(req, res, url) {
   if (p === '/api/users' && m === 'POST') {
     const b = await body(req);
     const n = String(b.name || '').trim();
-    if (!n || !['ofis', 'yuklemeci', 'forklift'].includes(b.role) || !/^\d{4,8}$/.test(String(b.pin || ''))) return send(res, 200, { errors: ['Ad, rol ve 4–8 haneli PIN zorunlu.'] });
+    if (!n || !ROLES.includes(b.role) || !/^\d{4,8}$/.test(String(b.pin || ''))) return send(res, 200, { errors: ['Ad, rol ve 4–8 haneli PIN zorunlu.'] });
     db.users.push({ id: uid('U'), name: n, role: b.role, pin: hashPin(b.pin), active: true }); await changed();
     return send(res, 200, { ok: true });
   }
@@ -647,10 +864,10 @@ async function purgeDemo() {
   const removedShips = db.shipments.length - keep.length;
   db.shipments = keep;
   let removedUsers = 0, deactivated = 0;
-  for (const [id, pin] of [['U2', '1111'], ['U3', '2222'], ['U4', '3333']]) {
+  for (const [id, pin] of [['U2', '1111'], ['U3', '2222'], ['U4', '3333'], ['U5', '4444']]) {
     const u = db.users.find(x => x.id === id);
     if (!u || !checkPin(pin, u.pin)) continue;
-    if (db.shipments.some(s => s.loaderId === id)) { if (u.active) { u.active = false; deactivated++; } }
+    if (db.shipments.some(s => s.loaderId === id || s.driverUserId === id)) { if (u.active) { u.active = false; deactivated++; } }
     else { db.users = db.users.filter(x => x !== u); removedUsers++; }
     await store.deleteSessionsOf(id);
   }
@@ -669,6 +886,9 @@ async function main() {
   db = await store.load();
   if (!db) { db = seed(); await store.save(db); }
   db.settings = Object.assign({}, DEFAULT_SETTINGS, db.settings);
+  db.settings.label = Object.assign({}, DEFAULT_SETTINGS.label, db.settings.label);
+  db.settings.route = Object.assign({}, E.ROUTE_DEF, db.settings.route);
+  if (!Array.isArray(db.pickups)) db.pickups = [];
   // YOYO_ADMIN_PIN tanımlıysa ofis yöneticisi PIN'i her açılışta bu değere eşitlenir
   if (ENV_PIN) { const a = db.users.find(u => u.id === 'U1'); if (a && !checkPin(ENV_PIN, a.pin)) { a.pin = hashPin(ENV_PIN); a.active = true; await store.save(db); } }
   if (!SEED_DEMO) await purgeDemo();

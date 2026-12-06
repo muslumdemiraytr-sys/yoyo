@@ -80,13 +80,13 @@ function pgStore(url) {
       const sh = await pool.query('SELECT id, data FROM yoyo_shipments ORDER BY created_at, id');
       meta.rows.forEach(r => last.meta.set(r.key, JSON.stringify(r.data)));
       sh.rows.forEach(r => last.ship.set(r.id, JSON.stringify(r.data)));
-      return { products: m.products || [], users: m.users || [], settings: m.settings, shipments: sh.rows.map(r => r.data) };
+      return { products: m.products || [], users: m.users || [], settings: m.settings, pickups: m.pickups || [], shipments: sh.rows.map(r => r.data) };
     },
     async save(db) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        for (const key of ['products', 'users', 'settings']) {
+        for (const key of ['products', 'users', 'settings', 'pickups']) {
           if (db[key] === undefined) continue;
           const j = JSON.stringify(db[key]);
           if (last.meta.get(key) !== j) {
@@ -107,7 +107,7 @@ function pgStore(url) {
         if (removed.length) await client.query('DELETE FROM yoyo_shipments WHERE id = ANY($1)', [removed]);
         await client.query('COMMIT');
         // yalnızca başarılı işlemden sonra önbelleği güncelle
-        for (const key of ['products', 'users', 'settings']) if (db[key] !== undefined) last.meta.set(key, JSON.stringify(db[key]));
+        for (const key of ['products', 'users', 'settings', 'pickups']) if (db[key] !== undefined) last.meta.set(key, JSON.stringify(db[key]));
         for (const s of db.shipments) last.ship.set(s.id, JSON.stringify(s));
         removed.forEach(id => last.ship.delete(id));
       } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }

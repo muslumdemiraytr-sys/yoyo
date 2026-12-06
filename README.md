@@ -2,7 +2,7 @@
 
 **Canlı site:** https://yoyo-fatn.onrender.com · `main` dalına yapılan her commit Render'da otomatik yayınlanır.
 
-Ofis, yüklemeci ve forklift operatörünü aynı canlı sistemde buluşturan web uygulaması.
+Ofis, yüklemeci, forklift operatörü ve şoförü aynı canlı sistemde buluşturan web uygulaması.
 Depodaki bir bilgisayarda çalışır; telefonlar, tabletler ve el terminalleri aynı Wi-Fi üzerinden tarayıcıyla bağlanır. Uygulama mağazası gerekmez.
 
 ## Kurulum (bir kez)
@@ -40,6 +40,7 @@ Yerel kurulumda (varsayılan) gelen örnek hesaplar:
 | Ahmet Yılmaz | Yüklemeci | 1111 |
 | Mehmet Kaya | Yüklemeci | 2222 |
 | Ali Forklift | Forklift operatörü | 3333 |
+| Hasan Şoför | Şoför | 4444 |
 
 **Canlı kullanım:** `YOYO_SEED_DEMO=0` ve `YOYO_DEMO=0` ile başlatın. Bu ayarla:
 - Yalnızca Ofis Yöneticisi hesabı oluşturulur (PIN: `YOYO_ADMIN_PIN`).
@@ -80,7 +81,8 @@ Boş ve bekleme durumu illüstrasyonları `public/img/illustrasyonlar/` klasör�
 4. Belirlenen aşamalarda fotoğraf istenir (boş araç, yarı, son).
 5. Yüklemeci görevi kapatır → **kantar** ağırlığı ve fotoğrafı (±%3 üzeri sapmada açıklama zorunlu).
 6. **Mühür** numarası okutulur, fotoğrafı çekilir → araç **Sevke Hazır**.
-7. Ofis tüm adımları canlı izler; **Raporlar** sayfasında süreler, hatalar, doluluk ve personel performansı yer alır.
+7. Araç depodan çıkınca **Dağıtımda**; şoför durakları sırayla onaylar. Araç boşalınca ofis ya da şoför **Boşaltıldı · Beklemede** olarak işaretler; plaka yeni göreve atanabilir.
+8. Ofis tüm adımları canlı izler; **Raporlar** sayfasında süreler, hatalar, doluluk ve personel performansı yer alır.
 
 ## Araç ataması bilgileri
 
@@ -238,6 +240,30 @@ Ofis Paneli → **GS1 · SSCC Palet Etiketleri** bölümüne GS1 firma önekiniz
 - Okutma: GS1-128 (`]C1`, `(00)`, ardından gelen başka AI'lar ve GS ayıracı dahil), çıplak 18 hane veya iç kod (`SIP-1001-001`) kabul edilir. Başka araca ait SSCC ve sıra dışı yük reddedilir; olay kaydında SSCC yazar.
 - Önek girilmezse sistem iç barkodlarla (Code 128) çalışır. Önek kaydedilmeden önce atanmış araçların etiketleri değişmez.
 
+## Etiket yazıcısı: Zebra GK420d
+
+Ofis Paneli → **Etiket yazıcısı · Zebra GK420d** bölümünden etiket boyutu ve yazdırma yöntemi seçilir (ayar tüm ofis için geçerlidir).
+
+- **Boyutlar:** 100 × 150 mm (4×6″, varsayılan), 100 × 100 mm, 102 × 76 mm, 100 × 50 mm. GK420d 203 dpi'dir ve en fazla 104 mm genişliğe basar.
+- **Tarayıcıdan yazdır:** sayfa boyutu etiketle aynı yapılır, her etiket ayrı sayfadır. Zebra sürücüsünde (ZDesigner GK420d) aynı kâğıt boyutunu seçin; yazdırma penceresinde ölçek **%100 / Gerçek boyut**, kenar boşluğu **Yok**.
+- **ZPL dosyası:** yazıcının kendi dili; sürücüsüz ve en keskin baskı. `^MTD` (direkt termal), `^PW`/`^LL` etiket boyutuna göre. SSCC'li birimler GS1-128 (`>;>8` FNC1 ile AI 00), diğerleri Code 128 basılır. ZPL'nin yerleşik yazı tipi Türkçe harfleri güvenilir basmadığı için ç, ğ, ı, ö, ş, ü Latin karşılığıyla yazılır. Gönderme: Zebra Setup Utilities → *Open Communication With Printer* ya da Mac/Linux'ta `lp -d YAZICI_ADI -o raw dosya.zpl`.
+- **Zebra Browser Print:** Zebra'nın ücretsiz uygulaması kuruluysa etiketler tek tıkla varsayılan yazıcıya gider (`https://localhost:9101`); bulunamazsa ZPL dosyası iner.
+- Etiket rulosunu taktıktan sonra kalibrasyon: yeşil düğmeye basılı tutun, iki kez yanıp sönünce bırakın. **Test etiketi** düğmesiyle deneyin.
+
+## Dağıtım, rota ve yük alımı
+
+Ofis → **Dağıtım ve Alım** sekmesi; şoför → **Rotam** ekranı.
+
+- **Konum:** sipariş bilgilerinde *Konum · enlem / boylam*, *Kesin teslim saati* ve *Boşaltma süresi* alanları; depo konumu *Depo ve rota ayarları*nda. Konum Google Haritalar'da noktaya sağ tıklanıp kopyalanabilir.
+- **Rota planlama:** öncelik sırası (1) kapasite ve alım→teslim sırası, (2) acil / yüksek öncelikli siparişin kesin saati ve penceresi, (3) toplam yol. Mesafe kuş uçuşu × yol katsayısı, süre ortalama hızla tahmin edilir; **canlı trafik verisi kullanılmaz**. Yetişilemeyen acil teslimat için gerekçeli uyarı çıkar; acil sipariş güvenlik ve kapasite kurallarını delmez.
+- **Rota ve yerleşim birlikte:** yükleme başlamadan kaydedilen rota, teslim sırasını yükleme planına aktarır (ilk teslimatın yükü kapı tarafına). Ağırlık, istif, kırılganlık ve ADR kuralları planda yine önce gelir. Aks yükü ayrıca hesaplanmaz.
+- **Yük alım talepleri:** adres/konum, hazır olma ve en geç saat, parça sayısı, ölçü, ağırlık, istif, ADR, gıda, soğuk zincir ve varış (depo ya da başka adres). Sistem her aracı dener: her duraktan sonraki yük (kg, hacim, taban alanı), uyumluluk, acil teslimatlara etkisi ve ek yol; teslimatlarla boşalan kapasite yeniden kullanılır. Varsayılan olarak öneriyi ofis onaylar; ayarlardan otomatik atama açılabilir (yalnızca mühürsüz, sorunsuz araç). Uygun araç yoksa talep **Araç bekliyor** durumunda kalır ve ofis uyarılır.
+- **Mühürlü / gümrüklü araç:** yola çıkmış araca alım eklenebilir; alım noktasında yeni mühür numarası zorunludur ve eski → yeni mühür olay kaydına yazılır. Gümrüklü yükte değişim gümrük yetkilisi gözetiminde yapılmalıdır.
+- **Şoför ekranı:** harita (OpenStreetMap), sıralı duraklar ve tahmini saatler, acil işaretleri, sıradaki durağın adresi, yetkilisi, yükü ve notu, **Navigasyonu aç** (Google Haritalar), teslim / alım / bırakma onayı, **Ofise bildir** (gecikme, adres, müşteri yok, hasar, sıra değişikliği, araç arızası). Ofis rotayı değiştirince şoföre bildirim gider.
+- **Araç durumu:** *Sevke Hazır* → **Dağıtımda** (yola çıkış) → **Boşaltıldı · Beklemede**. Teslim edilmemiş sipariş varken boşaltma açıklama ister; atanmış ama alınmamış alımlar yeniden *Araç bekliyor*a döner. Depoya getirilen alım yükü araç boşaltılınca teslim edilmiş sayılır.
+- **Rapor:** zamanında teslim oranı, acil teslimat başarısı, ortalama dağıtım süresi, yük alımı sayısı.
+- Şoför personeli Ofis Paneli → Personel ve Erişim'den **Şoför** rolüyle eklenir ve araca *Dağıtım ve Alım* ekranından atanır. Şoför yalnızca kendi aracını ve o araçtaki siparişlerin teslim iletişim bilgisini görür.
+
 ## Teslim raporu (PDF)
 
 Ofis panelinde aracın **Detay** penceresindeki **Teslim raporu (PDF)** düğmesi raporu yeni sekmede açar; **PDF olarak kaydet / Yazdır** ile A4 PDF alınır. Sevk tamamlanmamış araçlarda rapor “TASLAK” filigranıyla çıkar.
@@ -319,4 +345,5 @@ Render'ın ücretsiz planında disk kalıcı değildir; `DATABASE_URL` olmadan h
 ## Sınırlar ve sonraki adımlar
 
 - Planlama motoru kural tabanlı bir optimizasyondur (ağırlık, istif, kırılganlık, ADR, taban yerleşimi). Gerçek yükleme verisi biriktikçe öğrenen bir modelle geliştirilebilir.
+- Rota tahmini canlı trafik kullanmaz; trafik sağlayıcısı (ör. Google Routes, HERE, TomTom), alım atamasında ofis onayının kalıcı kuralı, teslim/alım kanıtı (imza, fotoğraf) ve dinamik rota güncelleme kuralları açık karar olarak duruyor.
 - ERP/WMS ile doğrudan (API) entegrasyon, LiDAR tarama ve kamera ile otomatik doğrulama vizyondaki sonraki sürümlerdir.
