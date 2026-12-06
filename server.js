@@ -36,7 +36,7 @@ const { norm, fmt, pct, VT, PHOTO_STAGES, TOL, isSSCC, scanKey, gs1Check, live, 
 const LABEL_SIZES = ['100x150', '100x100', '102x76', '100x50'];
 const DEFAULT_SETTINGS = { gs1Prefix: '', gs1Ext: '0', ssccNext: 1, depot: null, route: Object.assign({}, E.ROUTE_DEF), autoAssign: false, pickupNext: 1,
   label: { size: '100x150', method: 'tarayici', darkness: 0 } };
-const ROLES = ['ofis', 'yuklemeci', 'forklift', 'sofor'];
+const ROLES = ['ofis', 'yuklemeci', 'forklift', 'sofor', 'mt'];
 
 /* ---------- veri ---------- */
 function seed() {
@@ -229,7 +229,25 @@ const cleanOrders = orders => (Array.isArray(orders) ? orders : []).map(o => Obj
   lines: (Array.isArray(o.lines) ? o.lines : []).map(l => Object.assign({ pid: l.pid }, E.cleanLineInfo(l))) }));
 const orderErrors = orders => E.validateOrders(orders, { today: todayTR(), products: db.products }).errors;
 
+// adresten konum (Nominatim): yazılan adres metni dışarı gider, sonuç önbelleğe alınır
+async function geocode(res, url) {
+  if (process.env.YOYO_GEOCODE === '0') return send(res, 200, { errors: ['Adres arama kapalı (YOYO_GEOCODE=0).'] });
+  const q = String(url.searchParams.get('q') || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (q.length < 3) return send(res, 200, { errors: ['Aramak için en az 3 karakter girin.'] });
+  if (geoCache.has(q)) return send(res, 200, { results: geoCache.get(q) });
+  try {
+    const j = await getJSON(`${NOMINATIM_URL}/search?format=jsonv2&limit=6&countrycodes=tr&addressdetails=0&q=${encodeURIComponent(q)}`);
+    const results = (Array.isArray(j) ? j : []).map(x => ({ lat: +(+x.lat).toFixed(6), lng: +(+x.lon).toFixed(6), label: String(x.display_name || '').slice(0, 200) })).filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lng));
+    if (geoCache.size > 500) geoCache.clear();
+    geoCache.set(q, results); return send(res, 200, { results });
+  } catch (e) { return send(res, 200, { errors: ['Adres arama servisine ulaşılamadı. Konumu haritadan işaretleyin.'] }); }
+}
 /* ---------- görünüm (role göre filtre) ---------- */
+// MT ekranı için iş: atanan aracın plakası ve şoför adı eklenir
+function mtPickup(p) {
+  const s = p.shipId && db.shipments.find(x => x.id === p.shipId), d = s && s.driverUserId && db.users.find(x => x.id === s.driverUserId);
+  return Object.assign({}, p, { plate: s ? s.plate : undefined, driver: d ? d.name : (s && s.info && s.info.driverName) || undefined });
+}
 function view(u) {
   let sh = db.shipments;
   if (u.role === 'yuklemeci') sh = sh.filter(s => s.loaderId === u.id);
@@ -242,13 +260,14 @@ function view(u) {
     // şoför teslim alacak kişiye ulaşabilmeli: kendi aracındaki siparişlerin iletişim bilgisi gösterilir
     return Object.assign({}, s, { seal: isDone(s) ? s.seal : null, info, orders: u.role === 'sofor' ? s.orders : s.orders.map(pubOrder) });
   });
+  if (u.role === 'mt') sh = [];
   const ids = new Set(sh.map(s => s.id));
-  const pickups = u.role === 'ofis' ? db.pickups : db.pickups.filter(p => ids.has(p.shipId));
+  const pickups = u.role === 'ofis' ? db.pickups : u.role === 'mt' ? db.pickups.filter(p => p.mtId).map(mtPickup) : db.pickups.filter(p => ids.has(p.shipId));
   return { me: pubUser(u), products: db.products, users: db.users.map(pubUser), shipments: sh, pickups, version, demo: DEMO,
     settings: { depot: db.settings.depot, route: db.settings.route, autoAssign: db.settings.autoAssign, label: db.settings.label,
       road: process.env.YOYO_ROAD !== '0', geocode: process.env.YOYO_GEOCODE !== '0',
       // Google harita katmanı: Render'da GOOGLE_MAPS_KEY tanımlıysa (tarayıcı anahtarıdır; Google Cloud'da alan adıyla kısıtlayın)
-      mapKey: ['ofis', 'sofor'].includes(u.role) ? (process.env.GOOGLE_MAPS_KEY || '') : '' },
+      mapKey: ['ofis', 'sofor', 'mt'].includes(u.role) ? (process.env.GOOGLE_MAPS_KEY || '') : '' },
     gs1: u.role === 'ofis' ? { prefix: db.settings.gs1Prefix, ext: db.settings.gs1Ext, next: db.settings.ssccNext } : undefined };
 }
 
@@ -341,7 +360,9 @@ function cleanPickup(b) {
     lat: num(b.lat), lng: num(b.lng), readyAt: t(b.readyAt, 5), until: t(b.until, 5), priority: E.SEL.priority[b.priority] ? b.priority : 'NORMAL',
     qty: Math.round(num(b.qty) || 0), l: num(b.l), w: num(b.w), h: num(b.h), kg: num(b.kg), stack: !!b.stack, adr: E.SEL.adr[b.adr] ? b.adr : '', food: !!b.food, cold: !!b.cold,
     note: t(b.note, 300), dest: b.dest === 'ADRES' ? 'ADRES' : 'DEPO', destName: t(b.destName, 80), destAddress: t(b.destAddress, 160), dlat: num(b.dlat), dlng: num(b.dlng), dUntil: t(b.dUntil, 5),
-    serviceMin: num(b.serviceMin) };
+    serviceMin: num(b.serviceMin), kind: E.SEL.pkKind[b.kind] ? b.kind : 'PALET', mode: b.mode === 'KOMPLE' ? 'KOMPLE' : 'PARSIYEL', src: b.src === 'DEPO' ? 'DEPO' : 'ADRES' };
+  // depodan çıkan yük: alım noktası depodur
+  if (p.src === 'DEPO') { const dp = db.settings.depot || {}; if (E.hasLoc(dp)) { p.lat = dp.lat; p.lng = dp.lng; p.address = dp.name || 'Depo'; } else e.push('Depodan çıkış için önce depo konumu girilmeli (Dağıtım ve Alım › Depo ve rota ayarları).'); }
   if (!p.customer) e.push('Alım yapılacak firma / kişi adını girin.');
   if (!p.address && p.lat == null) e.push('Alım adresini ya da konumunu girin.');
   if ((p.lat == null) !== (p.lng == null) || (p.lat != null && !(Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180))) e.push('Alım konumu için geçerli enlem ve boylam girin.');
@@ -687,7 +708,29 @@ const ACTIONS = {
     p.status = 'TESLIM'; p.droppedAt = Date.now(); p.log.push({ t: Date.now(), who: u.name, msg: `Teslim edildi: ${p.dest === 'ADRES' ? p.destName || 'varış adresi' : 'depo'}` });
     if (p.dest === 'ADRES' && hasLoc({ lat: p.dlat, lng: p.dlng })) s.pos = { lat: p.dlat, lng: p.dlng };
     log(s, u.name, `ALIM TESLİM: ${p.no} → ${p.dest === 'ADRES' ? p.destName || 'varış adresi' : 'depo'}`, 'ok');
-    return ok(`${p.no} teslim edildi.`);
+    return ok(p.mtId ? `${p.no} teslim edildi. Teslim evrakını işleyin.` : `${p.no} teslim edildi.`);
+  } },
+  // Şoför / ofis: MT işinin teslim evrakı (imzalı irsaliye / teslim belgesi fotoğrafı) → iş tamamlandı
+  podoc: { roles: ['ofis', 'sofor'], async fn(s, u, b) {
+    if (u.role === 'sofor' && s.driverUserId !== u.id) return err('Bu araç size atanmamış.');
+    const p = db.pickups.find(x => x.id === b.pid && x.shipId === s.id);
+    if (!p || !p.mtId) return err('Bu araçta evrak bekleyen iş yok.');
+    if (p.status !== 'TESLIM') return err(p.status === 'TAMAMLANDI' || p.status === 'KAPANDI' ? 'Bu işin evrakı zaten işlendi.' : 'Evrak, yük teslim edildikten sonra işlenir.');
+    const photos = (Array.isArray(b.photos) ? b.photos : [b.photo]).filter(Boolean).slice(0, 4);
+    if (!photos.length) return err('İmzalı teslim belgesinin fotoğrafını ekleyin.');
+    const docNo = String(b.docNo || '').trim().slice(0, 40), note = String(b.note || '').trim().slice(0, 300), t = Date.now();
+    const parsed = photos.map(parsePhoto), pages = []; // hepsi geçerliyse yazılır
+    for (const [i, { mime, buf }] of parsed.entries()) {
+      const id = `${p.id}-evrak-${t.toString(36)}${i}${crypto.randomBytes(2).toString('hex')}`;
+      const r = await store.putPhoto(id, p.id, mime, buf);
+      pages.push({ url: '/photos/' + id, sha256: r.sha256 });
+    }
+    if (p.status !== 'TESLIM') return warn('Bu işin evrakı zaten işlendi.'); // eşzamanlı ikinci gönderim
+    p.docs = (p.docs || []).concat([{ pages, docNo, note, t, who: u.name }]);
+    p.status = 'TAMAMLANDI'; p.doneAt = t; delete p.docReturn;
+    p.log.push({ t, who: u.name, msg: `Teslim evrakı işlendi${docNo ? ' · belge no ' + docNo : ''} (${pages.length} sayfa). İş tamamlandı; evrak kontrolü bekleniyor.` });
+    log(s, u.name, `EVRAK: ${p.no}${docNo ? ' · ' + docNo : ''} · ${pages.length} sayfa`, 'ok');
+    return ok(`${p.no} evrakı kaydedildi. İş tamamlandı.`);
   } },
   // Ofis / şoför: araç dağıtımda boşaltıldı → beklemeye alınır (plaka yeni göreve atanabilir)
   empty: { roles: ['ofis', 'sofor'], fn(s, u, b) {
@@ -789,22 +832,65 @@ async function api(req, res, url) {
     return send(res, 200, { ok: okk || !E.roadMissing(pts).length, pairs: out });
   }
 
+  // ---- ofis ve müşteri temsilcisi: iş (alım talebi) ----
+  if (p === '/api/pickups' && m === 'POST') {
+    if (!['ofis', 'mt'].includes(u.role)) return send(res, 403, { error: 'Bu işlem için yetkiniz yok.' });
+    const { p: x, e } = cleanPickup(await body(req, 20000)); if (e.length) return send(res, 200, { errors: e });
+    const pk = Object.assign(x, { id: uid('A'), no: 'AL-' + String(db.settings.pickupNext++).padStart(4, '0'), status: 'BEKLIYOR', createdAt: Date.now(), log: [{ t: Date.now(), who: u.name, msg: u.role === 'mt' ? 'İş müşteri temsilcisi tarafından açıldı.' : 'Alım talebi oluşturuldu.' }] });
+    if (u.role === 'mt') { pk.mtId = u.id; pk.mtName = u.name; }
+    db.pickups.push(pk);
+    await ensureRoad(routePts());
+    let msg = `${pk.no} oluşturuldu.`;
+    const best = E.suggestPickup(pk, db.shipments, db.products, db.pickups, db.settings)[0];
+    if (!best || !best.ok) { pk.reason = best ? `Uygun araç yok: ${best.s.plate} · ${best.why.join(' ')}` : 'Uygun araç yok: aktif araç bulunmuyor.'; msg += ' Uygun araç yok; talep beklemede, ofis uyarıldı.'; }
+    else if (db.settings.autoAssign && !best.notes.length) { const r = assignPickup(pk, best.s, 'Sistem (otomatik atama)'); msg += r ? ' ' + r : ` ${best.s.plate} aracına otomatik atandı.`; }
+    else msg += u.role === 'mt' ? ' Ofis araç atamasını yapacak.' : ` Önerilen araç: ${best.s.plate} (+${fmt(best.addKm)} km). Onaylamak için “Ata” düğmesini kullanın.`;
+    await changed(); return send(res, 200, { ok: true, id: pk.id, msg });
+  }
+  mm = /^\/api\/pickups\/([\w-]+)\/(assign|unassign|cancel|close|reopen)$/.exec(p);
+  if (mm && m === 'POST') {
+    const pk = db.pickups.find(x => x.id === mm[1]); if (!pk) return send(res, 404, { error: 'Alım talebi bulunamadı.' });
+    const op = mm[2], isMt = u.role === 'mt';
+    if (!(u.role === 'ofis' || (isMt && pk.mtId && (['close', 'reopen'].includes(op) || (op === 'cancel' && pk.mtId === u.id)))))
+      return send(res, 403, { error: 'Bu işlem için yetkiniz yok.' });
+    const b = await body(req, 10000);
+    if (op === 'assign') {
+      if (pk.status !== 'BEKLIYOR') return send(res, 200, { errors: ['Yalnızca araç bekleyen talep atanabilir.'] });
+      const s = db.shipments.find(x => x.id === b.shipId && x.status !== 'BOS'); if (!s) return send(res, 200, { errors: ['Araç bulunamadı ya da boşaltılmış.'] });
+      await ensureRoad(routePts());
+      const r = assignPickup(pk, s, u.name); if (r) return send(res, 200, { errors: [r] });
+    } else if (op === 'unassign') {
+      if (pk.status !== 'ATANDI') return send(res, 200, { errors: ['Talep bir araca atanmış değil ya da yük zaten alındı.'] });
+      const s = db.shipments.find(x => x.id === pk.shipId);
+      if (s) { if (s.route) s.route = Object.assign({}, s.route, { seq: s.route.seq.filter(i => i !== 'P:' + pk.id && i !== 'X:' + pk.id), at: Date.now(), by: u.name }); log(s, u.name, `Alım araçtan çıkarıldı: ${pk.no}.`, 'warn'); }
+      pk.status = 'BEKLIYOR'; pk.shipId = null; pk.log.push({ t: Date.now(), who: u.name, msg: 'Araçtan çıkarıldı.' });
+    } else if (op === 'cancel') {
+      if (!['BEKLIYOR', 'ATANDI'].includes(pk.status)) return send(res, 200, { errors: ['Alınmış yük iptal edilemez.'] });
+      const s = db.shipments.find(x => x.id === pk.shipId);
+      if (s && s.route) { s.route = Object.assign({}, s.route, { seq: s.route.seq.filter(i => i !== 'P:' + pk.id && i !== 'X:' + pk.id), at: Date.now(), by: u.name }); log(s, u.name, `Alım iptal edildi: ${pk.no}.`, 'warn'); }
+      pk.status = 'IPTAL'; pk.shipId = null; pk.log.push({ t: Date.now(), who: u.name, msg: 'İptal edildi' + (b.reason ? ': ' + String(b.reason).slice(0, 200) : '.') });
+    } else if (op === 'close') {
+      // evrak kontrolü tamam → iş kapandı
+      if (!pk.mtId || pk.status !== 'TAMAMLANDI') return send(res, 200, { errors: ['Yalnızca evrakı işlenmiş (tamamlanmış) iş kapatılabilir.'] });
+      const note = String(b.note || '').trim().slice(0, 300);
+      pk.status = 'KAPANDI'; pk.closedAt = Date.now(); pk.closedBy = u.name;
+      pk.log.push({ t: Date.now(), who: u.name, msg: 'Evrak kontrol edildi, iş kapandı' + (note ? ': ' + note : '.') });
+    } else {
+      // evrak eksik / hatalı → şoföre geri gönderilir, iş yeniden evrak bekler
+      if (!pk.mtId || pk.status !== 'TAMAMLANDI') return send(res, 200, { errors: ['Yalnızca evrak kontrolündeki iş geri gönderilebilir.'] });
+      const reason = String(b.reason || '').trim().slice(0, 300); if (!reason) return send(res, 200, { errors: ['Evrakta neyin eksik ya da hatalı olduğunu yazın.'] });
+      pk.status = 'TESLIM'; pk.docReturn = { reason, t: Date.now(), who: u.name };
+      pk.log.push({ t: Date.now(), who: u.name, msg: 'Evrak geri gönderildi: ' + reason });
+      const s = db.shipments.find(x => x.id === pk.shipId); if (s) log(s, u.name, `EVRAK GERİ GÖNDERİLDİ: ${pk.no} · ${reason}`, 'warn');
+    }
+    await changed(); return send(res, 200, { ok: true });
+  }
+  // adresten konum: ofis ve MT iş formunda kullanır
+  if (p === '/api/geocode' && m === 'GET') return ['ofis', 'mt'].includes(u.role) ? geocode(res, url) : send(res, 403, { error: 'Bu işlem için yetkiniz yok.' });
+
   // ---- yalnızca ofis ----
   if (u.role !== 'ofis') return send(res, 403, { error: 'Bu işlem için yetkiniz yok.' });
 
-  // adresten konum (Nominatim): ofisin yazdığı adres metni dışarı gider, sonuç önbelleğe alınır
-  if (p === '/api/geocode' && m === 'GET') {
-    if (process.env.YOYO_GEOCODE === '0') return send(res, 200, { errors: ['Adres arama kapalı (YOYO_GEOCODE=0).'] });
-    const q = String(url.searchParams.get('q') || '').replace(/\s+/g, ' ').trim().slice(0, 200);
-    if (q.length < 3) return send(res, 200, { errors: ['Aramak için en az 3 karakter girin.'] });
-    if (geoCache.has(q)) return send(res, 200, { results: geoCache.get(q) });
-    try {
-      const j = await getJSON(`${NOMINATIM_URL}/search?format=jsonv2&limit=6&countrycodes=tr&addressdetails=0&q=${encodeURIComponent(q)}`);
-      const results = (Array.isArray(j) ? j : []).map(x => ({ lat: +(+x.lat).toFixed(6), lng: +(+x.lon).toFixed(6), label: String(x.display_name || '').slice(0, 200) })).filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lng));
-      if (geoCache.size > 500) geoCache.clear();
-      geoCache.set(q, results); return send(res, 200, { results });
-    } catch (e) { return send(res, 200, { errors: ['Adres arama servisine ulaşılamadı. Konumu haritadan işaretleyin.'] }); }
-  }
 
   if (p === '/api/preview' && m === 'POST') {
     const b = await body(req);
@@ -830,40 +916,6 @@ async function api(req, res, url) {
     await changed();
     await store.deletePhotos(s.id);
     return send(res, 200, { ok: true });
-  }
-  if (p === '/api/pickups' && m === 'POST') {
-    const { p: x, e } = cleanPickup(await body(req, 20000)); if (e.length) return send(res, 200, { errors: e });
-    const pk = Object.assign(x, { id: uid('A'), no: 'AL-' + String(db.settings.pickupNext++).padStart(4, '0'), status: 'BEKLIYOR', createdAt: Date.now(), log: [{ t: Date.now(), who: u.name, msg: 'Alım talebi oluşturuldu.' }] });
-    db.pickups.push(pk);
-    await ensureRoad(routePts());
-    let msg = `${pk.no} oluşturuldu.`;
-    const best = E.suggestPickup(pk, db.shipments, db.products, db.pickups, db.settings)[0];
-    if (!best || !best.ok) { pk.reason = best ? `Uygun araç yok: ${best.s.plate} · ${best.why.join(' ')}` : 'Uygun araç yok: aktif araç bulunmuyor.'; msg += ' Uygun araç yok; talep beklemede, ofis uyarıldı.'; }
-    else if (db.settings.autoAssign && !best.notes.length) { const r = assignPickup(pk, best.s, 'Sistem (otomatik atama)'); msg += r ? ' ' + r : ` ${best.s.plate} aracına otomatik atandı.`; }
-    else msg += ` Önerilen araç: ${best.s.plate} (+${fmt(best.addKm)} km). Onaylamak için “Ata” düğmesini kullanın.`;
-    await changed(); return send(res, 200, { ok: true, id: pk.id, msg });
-  }
-  mm = /^\/api\/pickups\/([\w-]+)\/(assign|unassign|cancel)$/.exec(p);
-  if (mm && m === 'POST') {
-    const pk = db.pickups.find(x => x.id === mm[1]); if (!pk) return send(res, 404, { error: 'Alım talebi bulunamadı.' });
-    const b = await body(req, 10000);
-    if (mm[2] === 'assign') {
-      if (pk.status !== 'BEKLIYOR') return send(res, 200, { errors: ['Yalnızca araç bekleyen talep atanabilir.'] });
-      const s = db.shipments.find(x => x.id === b.shipId && x.status !== 'BOS'); if (!s) return send(res, 200, { errors: ['Araç bulunamadı ya da boşaltılmış.'] });
-      await ensureRoad(routePts());
-      const r = assignPickup(pk, s, u.name); if (r) return send(res, 200, { errors: [r] });
-    } else if (mm[2] === 'unassign') {
-      if (pk.status !== 'ATANDI') return send(res, 200, { errors: ['Talep bir araca atanmış değil ya da yük zaten alındı.'] });
-      const s = db.shipments.find(x => x.id === pk.shipId);
-      if (s) { if (s.route) s.route = Object.assign({}, s.route, { seq: s.route.seq.filter(i => i !== 'P:' + pk.id && i !== 'X:' + pk.id), at: Date.now(), by: u.name }); log(s, u.name, `Alım araçtan çıkarıldı: ${pk.no}.`, 'warn'); }
-      pk.status = 'BEKLIYOR'; pk.shipId = null; pk.log.push({ t: Date.now(), who: u.name, msg: 'Araçtan çıkarıldı.' });
-    } else {
-      if (!['BEKLIYOR', 'ATANDI'].includes(pk.status)) return send(res, 200, { errors: ['Alınmış yük iptal edilemez.'] });
-      const s = db.shipments.find(x => x.id === pk.shipId);
-      if (s && s.route) { s.route = Object.assign({}, s.route, { seq: s.route.seq.filter(i => i !== 'P:' + pk.id && i !== 'X:' + pk.id), at: Date.now(), by: u.name }); log(s, u.name, `Alım iptal edildi: ${pk.no}.`, 'warn'); }
-      pk.status = 'IPTAL'; pk.shipId = null; pk.log.push({ t: Date.now(), who: u.name, msg: 'İptal edildi' + (b.reason ? ': ' + String(b.reason).slice(0, 200) : '.') });
-    }
-    await changed(); return send(res, 200, { ok: true });
   }
   if (p === '/api/settings/route' && m === 'POST') {
     const b = await body(req, 10000), e = [];
