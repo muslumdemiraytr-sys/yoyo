@@ -54,6 +54,52 @@ function dispatchNotify() {
   }
 }
 
+/* ---------- yol ağı mesafeleri ----------
+   Rota hesabı tarayıcıda çalışır; eksik nokta çiftlerinin gerçek yol km / süresi sunucudan (OSRM) istenir,
+   gelene kadar kuş uçuşu tahmini gösterilir. Sunucuya ve OSRM'e yalnızca koordinat gider. */
+function roadSync() {
+  if (!st || !['ofis', 'sofor'].includes(st.me.role) || !(st.settings && st.settings.road) || ui.roadBusy || Date.now() < (ui.roadNext || 0)) return;
+  const pts = [];
+  if (st.settings.depot) pts.push(st.settings.depot);
+  st.shipments.filter(s => s.status !== 'BOS').forEach(s => { if (s.pos) pts.push(s.pos); s.orders.forEach(o => { if (!o.delivered && o.lat != null) pts.push(o); }); });
+  (st.pickups || []).filter(p => ['BEKLIYOR', 'ATANDI', 'ALINDI'].includes(p.status)).forEach(p => { if (p.lat != null) pts.push(p); if (p.dlat != null) pts.push({ lat: p.dlat, lng: p.dlng }); });
+  const miss = YE.roadMissing(pts);
+  if (miss.length < 2) return;
+  ui.roadBusy = true;
+  api('POST', '/api/road', { pts: miss.slice(0, 80) }, true, 15000).then(r => {
+    (r.pairs || []).forEach(([k, km, min]) => YE.roadSet(k, km, min));
+    if (!r.ok) ui.roadNext = Date.now() + 120000;
+    if ((r.pairs || []).length) safeRender();
+  }).catch(() => { ui.roadNext = Date.now() + 120000; }).finally(() => { ui.roadBusy = false; });
+}
+
+/* ---------- harita katmanları: OpenStreetMap (varsayılan) ve Google (anahtar tanımlıysa) ---------- */
+const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+const GMAP = { session: null, exp: 0, loading: null };
+// Google Map Tiles API: oturum belirteci alınır, karolar Leaflet katmanı olarak çizilir
+function googleSession() {
+  const key = st.settings && st.settings.mapKey;
+  if (!key) return Promise.resolve(null);
+  if (GMAP.session && Date.now() < GMAP.exp) return Promise.resolve(GMAP.session);
+  return GMAP.loading || (GMAP.loading = fetch('https://tile.googleapis.com/v1/createSession?key=' + encodeURIComponent(key), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mapType: 'roadmap', language: 'tr-TR', region: 'TR' })
+  }).then(r => r.ok ? r.json() : null).then(j => {
+    GMAP.loading = null; if (!j || !j.session) return null;
+    GMAP.session = j.session; GMAP.exp = (+j.expiry ? +j.expiry * 1000 : Date.now() + 864e5) - 36e5; return j.session;
+  }).catch(() => { GMAP.loading = null; return null; }));
+}
+async function baseLayers(map) {
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: OSM_ATTR });
+  const sess = await googleSession();
+  let want = 'osm'; try { want = localStorage.getItem('yoyo-map') || 'osm'; } catch (e) {}
+  if (!sess) { osm.addTo(map); return; }
+  const key = encodeURIComponent(st.settings.mapKey);
+  const g = L.tileLayer(`https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=${sess}&key=${key}`, { maxZoom: 21, attribution: 'Harita verileri &copy; Google' });
+  (want === 'google' ? g : osm).addTo(map);
+  L.control.layers({ 'OpenStreetMap': osm, 'Google Haritalar': g }, null, { position: 'topright' }).addTo(map);
+  map.on('baselayerchange', e => { try { localStorage.setItem('yoyo-map', e.layer === g ? 'google' : 'osm'); } catch (x) {} });
+}
+
 /* ---------- harita (Leaflet + OpenStreetMap) ----------
    Ekran her canlı güncellemede yeniden çizilir; harita öğesi kalıcıdır ve #mapSlot yerine taşınır.
    Çizgiler duraklar arası düz çizgidir (yol tarifi değil); yol tarifi için navigasyon düğmesi kullanılır. */
@@ -82,7 +128,7 @@ function mapMount() {
     if (!okk) { MAP.el.innerHTML = `<div class="empty">${ic('cevrimdisi')} Harita yüklenemedi (internet gerekli). Durak listesi aşağıda.</div>`; return; }
     if (!MAP.map) {
       MAP.map = L.map(MAP.el, { scrollWheelZoom: false, tap: false });
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(MAP.map);
+      baseLayers(MAP.map);
       MAP.layer = L.layerGroup().addTo(MAP.map);
     }
     MAP.map.invalidateSize();
@@ -112,9 +158,10 @@ function routeTable(s, r) {
       <td><b>${esc(x.label)}</b> ${prioTag(x.prio)}<br><small class="muted">${esc(x.kind === 'D' ? x.ref : ref.no || '')}${ref.city ? ' · ' + esc(ref.city) : ''}</small></td>
       <td>${KIND[x.kind]}</td>
       <td><b>${hhmm(l.arr)}</b>${l.wait > 1 ? `<br><small class="muted">${Math.round(l.wait)} dk bekleme</small>` : ''}${l.late > 0.5 ? `<br><small class="late-t">${Math.round(l.late)} dk geç</small>` : ''}</td>
-      <td>${win(x)}</td><td>${fmt(l.km)} km</td><td>${fmt(l.kg)} kg · ${fmt(l.fl)} m²</td></tr>`; }).join('')}
+      <td>${win(x)}</td><td>${fmt(l.km)} km</td><td>${fmt(l.kg)} kg · ${fmt(l.fl)} m²${l.ax != null ? `<br><small class="${l.ax > 1 ? 'late-t' : 'muted'}">Aks yükü en çok ${pct(l.ax)}</small>` : ''}</td></tr>`; }).join('')}
   </tbody></table></div>
-  <p class="muted" style="margin:8px 0 0">Toplam ~${fmt(r.km)} km${r.back ? ` (depoya dönüş ${fmt(r.back)} km dahil)` : ''} · çıkış ${hhmm(r.start)} · bitiş ~${hhmm(r.end)} · kapasite ${fmt(r.cap.kg)} kg / ${fmt(r.cap.fl)} m². Mesafe kuş uçuşu × yol katsayısıyla tahmin edilir; canlı trafik hesaba katılmaz.</p>`;
+  <p class="muted" style="margin:8px 0 0">Toplam ~${fmt(r.km)} km${r.back ? ` (depoya dönüş ${fmt(r.back)} km dahil)` : ''} · çıkış ${hhmm(r.start)} · bitiş ~${hhmm(r.end)} · kapasite ${fmt(r.cap.kg)} kg / ${fmt(r.cap.fl)} m².</p>
+  <p class="muted" style="margin:4px 0 0"><span>${r.road ? `Mesafe ve süreler yol ağı verisiyle (OSRM · OpenStreetMap) hesaplandı; kamyon için süre ×${fmt(Object.assign({}, ROUTE_DEF, st.settings && st.settings.route).truckFactor)}.` : `Mesafe kuş uçuşu × yol katsayısıyla tahmin edildi${st.settings && st.settings.road ? ' (yol ağı verisi bekleniyor ya da alınamadı)' : ''}.`}</span> <span>Canlı trafik hesaba katılmaz. Aks yükleri yükleme planındaki yerleşime göre tahmindir.</span></p>`;
 }
 
 /* =================== OFİS: DAĞITIM VE ALIM =================== */
@@ -146,7 +193,7 @@ function vDispatch() {
       <div class="row"><button class="btn" onclick="(ui.opt=ui.opt||{})[${J(s.id)}]=true;render()">${ic('rota')}En iyi sırayı hesapla</button>${opt ? `<button class="btn ghost" onclick="ui.opt[${J(s.id)}]=false;render()">Kayıtlı sıraya dön</button>` : ''}</div>
       ${dirty ? `<button class="btn cta" onclick="saveRoute(${J(s.id)})">${pre ? 'Rotayı kaydet · teslim sırasını yükleme planına aktar' : 'Rotayı kaydet · şoföre bildir'}</button>` : `<span class="muted">${saved.length ? ic('tamam') + 'Kayıtlı rota güncel' + (s.route.by ? ` · ${esc(s.route.by)}, ${fdt(s.route.at)}` : '') : ''}</span>`}
     </div>
-    <p class="muted" style="margin:10px 0 0">${ic('kilit')}Öncelik sırası: güvenlik ve kapasite (aks, tonaj, istif, ADR) → acil ve kesin saatli teslimat → toplam yol. ${pre ? 'Rota kaydedilince teslim sırası yükleme planına aktarılır: ilk teslimatın yükü kapı tarafına gelir.' : 'Araç yüklendiği için yükleme planı değişmez; yeni sıra şoför ekranına bildirilir.'} Aks yükü ayrıca hesaplanmaz; ağır yükler plan gereği kabin tarafındadır.</p>` : ''}
+    <p class="muted" style="margin:10px 0 0">${ic('kilit')}Öncelik sırası: güvenlik ve kapasite (aks, tonaj, istif, ADR) → acil ve kesin saatli teslimat → toplam yol. ${pre ? 'Rota kaydedilince teslim sırası yükleme planına aktarılır: ilk teslimatın yükü kapı tarafına gelir.' : 'Araç yüklendiği için yükleme planı değişmez; yeni sıra şoför ekranına bildirilir.'} Aks yükü her duraktan sonra tahmini olarak hesaplanır; teslimat sonrası ağırlık merkezi kayıp bir aks sınırı aşılırsa rota geçersiz sayılır.</p>` : ''}
   </div>
 
   <div class="card">
@@ -211,7 +258,7 @@ function pickupForm() {
   <form onsubmit="event.preventDefault();sendPickup()">
   <h3 style="margin:0 0 8px">Alım noktası</h3>
   <div class="grid g3">${inp('customer', 'Firma / kişi *', 'required maxlength="80"')}${inp('address', 'Adres', 'maxlength="160"')}${inp('city', 'İl / ilçe', 'maxlength="40"')}
-    ${inp('loc', 'Konum (enlem, boylam) *', 'placeholder="38.4237, 27.1428" inputmode="decimal"')}${inp('contactName', 'Yetkili kişi', 'maxlength="60"')}${inp('contactPhone', 'Telefon', 'type="tel" maxlength="20"')}
+    <div><label>Konum (enlem, boylam) *</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input value="${esc(d.loc ?? '')}" placeholder="38.4237, 27.1428" inputmode="decimal" oninput="ui.pkDraft.loc=this.value"><button type="button" class="btn sm" title="Haritadan seç / adresten bul" onclick="pickPickupLoc('loc')">${ic('konum')}</button></div></div>${inp('contactName', 'Yetkili kişi', 'maxlength="60"')}${inp('contactPhone', 'Telefon', 'type="tel" maxlength="20"')}
     ${inp('readyAt', 'Yük hazır olma saati', 'type="time"')}${inp('until', 'En geç alım saati', 'type="time"')}
     <div><label>Öncelik</label><select onchange="ui.pkDraft.priority=this.value">${Object.entries(SEL.priority).map(([k, v]) => `<option value="${k}" ${d.priority === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
   <h3 style="margin:16px 0 8px">Yük</h3>
@@ -222,11 +269,11 @@ function pickupForm() {
   <h3 style="margin:16px 0 8px">Alınan yük nereye?</h3>
   <div class="row" style="gap:18px"><label class="row" style="margin:0;color:var(--ink)"><input type="radio" name="pkd" style="width:auto" ${d.dest !== 'ADRES' ? 'checked' : ''} onchange="ui.pkDraft.dest='DEPO';pickupForm()"> Depoya (dönüşte)</label>
     <label class="row" style="margin:0;color:var(--ink)"><input type="radio" name="pkd" style="width:auto" ${d.dest === 'ADRES' ? 'checked' : ''} onchange="ui.pkDraft.dest='ADRES';pickupForm()"> Başka bir adrese</label></div>
-  ${d.dest === 'ADRES' ? `<div class="grid g3" style="margin-top:8px">${inp('destName', 'Varış firma / kişi', 'maxlength="80"')}${inp('dloc', 'Varış konumu (enlem, boylam) *', 'placeholder="38.4600, 27.2100" inputmode="decimal"')}${inp('dUntil', 'En geç teslim saati', 'type="time"')}</div>` : ''}
+  ${d.dest === 'ADRES' ? `<div class="grid g3" style="margin-top:8px">${inp('destName', 'Varış firma / kişi', 'maxlength="80"')}<div><label>Varış konumu (enlem, boylam) *</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input value="${esc(d.dloc ?? '')}" placeholder="38.4600, 27.2100" inputmode="decimal" oninput="ui.pkDraft.dloc=this.value"><button type="button" class="btn sm" title="Haritadan seç / adresten bul" onclick="pickPickupLoc('dloc')">${ic('konum')}</button></div></div>${inp('dUntil', 'En geç teslim saati', 'type="time"')}</div>` : ''}
   ${inp('note', 'Not (şoför görür)', 'maxlength="300"').replace('<div>', '<div style="margin-top:12px">')}
   <div id="pkErr"></div>
   <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn primary">Talebi oluştur ve araç öner</button></div></form>
-  <p class="muted">Konumu Google Haritalar’da noktaya sağ tıklayıp kopyalayabilirsiniz (ör. 38.4237, 27.1428).</p>`);
+  <p class="muted">${ic('konum')} düğmesiyle konumu haritada işaretleyin ya da adresten bulun. Google Haritalar’dan kopyalanan “38.4237, 27.1428” biçimi de kabul edilir.</p>`);
 }
 async function sendPickup() {
   const d = Object.assign({}, ui.pkDraft), L1 = parseLoc(d.loc), L2 = parseLoc(d.dloc), e = [];
@@ -246,24 +293,107 @@ function routeSettingsCard() {
   return `<div class="card"><div class="card-h"><h2>${ic('konum')}Depo ve rota ayarları</h2>${dp.lat != null ? '<span class="badge b-SEVK">Depo konumu girildi</span>' : '<span class="badge b-off">Depo konumu yok</span>'}</div>
   <form class="grid g4" onsubmit="event.preventDefault();saveRouteSettings(this)">
     <div><label>Depo adı</label><input name="name" value="${esc(dp.name || '')}" placeholder="Merkez depo" maxlength="60"></div>
-    <div><label>Depo konumu (enlem, boylam)</label><input name="loc" value="${esc(locText(dp.lat, dp.lng))}" placeholder="38.4380, 27.2330" inputmode="decimal"></div>
+    <div><label>Depo konumu (enlem, boylam)</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input name="loc" id="depotLoc" value="${esc(locText(dp.lat, dp.lng))}" placeholder="38.4380, 27.2330" inputmode="decimal"><button type="button" class="btn sm" title="Haritadan seç / adresten bul" onclick="pickDepotLoc()">${ic('konum')}</button></div></div>
     <div><label>Ortalama hız (km/sa)</label><input name="speed" type="number" min="10" max="120" value="${R.speed}"></div>
     <div><label>Yol katsayısı (kuş uçuşu → yol)</label><input name="roadFactor" type="number" step="0.05" min="1" max="2.5" value="${R.roadFactor}"></div>
     <div><label>Varsayılan durak süresi (dk)</label><input name="service" type="number" min="1" max="240" value="${R.service}"></div>
+    <div><label>Kamyon süre katsayısı (yol verisine)</label><input name="truckFactor" type="number" step="0.05" min="1" max="2" value="${R.truckFactor}"></div>
     <div style="display:flex;align-items:flex-end"><label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" name="returnDepot" style="width:auto" ${R.returnDepot !== false ? 'checked' : ''}> Depoya dönüş hesaba katılsın</label></div>
     <div style="display:flex;align-items:flex-end"><label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" name="autoAssign" style="width:auto" ${S.autoAssign ? 'checked' : ''}> Alımları otomatik ata (onaysız)</label></div>
     <div style="display:flex;align-items:flex-end"><button class="btn" style="width:100%">Kaydet</button></div>
   </form>
-  <p class="muted" style="margin-bottom:0">Canlı trafik verisi kullanılmaz; süreler ortalama hız ve yol katsayısıyla tahmin edilir. Otomatik atama yalnızca mühürsüz ve sorunsuz uygun araç varsa çalışır; mühürlü araca alım her zaman ofis onayıyla eklenir.</p></div>`;
+  <p class="muted" style="margin-bottom:0"><span>${S.road ? 'Mesafe ve süre yol ağından (OSRM · OpenStreetMap, ücretsiz) alınır; dışarıya yalnızca koordinat gider. Kamyonlar binek araçtan yavaş olduğu için süre kamyon katsayısıyla çarpılır. Yol verisi alınamazsa ortalama hız ve yol katsayısı kullanılır.' : 'Mesafe kuş uçuşu × yol katsayısı, süre ortalama hızla tahmin edilir (yol ağı verisi kapalı).'}</span> <span>Canlı trafik verisi kullanılmaz. Otomatik atama yalnızca mühürsüz ve sorunsuz uygun araç varsa çalışır; mühürlü araca alım her zaman ofis onayıyla eklenir.</span></p></div>`;
 }
 async function saveRouteSettings(f) {
   const L1 = f.loc.value.trim() ? parseLoc(f.loc.value) : null;
   if (f.loc.value.trim() && !L1) return toast('⚠ Depo konumunu “enlem, boylam” biçiminde girin.');
   try {
-    const r = await api('POST', '/api/settings/route', { name: f.name.value, lat: L1 ? L1[0] : null, lng: L1 ? L1[1] : null, speed: f.speed.value, roadFactor: f.roadFactor.value, service: f.service.value, returnDepot: f.returnDepot.checked, autoAssign: f.autoAssign.checked });
+    const r = await api('POST', '/api/settings/route', { name: f.name.value, lat: L1 ? L1[0] : null, lng: L1 ? L1[1] : null, speed: f.speed.value, roadFactor: f.roadFactor.value, service: f.service.value, truckFactor: f.truckFactor.value, returnDepot: f.returnDepot.checked, autoAssign: f.autoAssign.checked });
     if (r.errors) return toast('⚠ ' + r.errors.join(' ')); toast('✓ Rota ayarları kaydedildi.'); await refresh();
   } catch (e) {}
 }
+/* ---------- konum seçici: haritaya tıkla ya da adresten bul ----------
+   o: { title, lat, lng, q (arama için adres), done(lat, lng), back() }. back, pencere kapanınca (kayıt ya da
+   vazgeç) önceki ekranı / formu geri getirmek için çağrılır. */
+const PICK = { map: null, mk: null, o: null, at: null };
+function pickLoc(o) {
+  PICK.o = o; PICK.at = o.lat != null && o.lng != null && Number.isFinite(+o.lat) && Number.isFinite(+o.lng) ? [+o.lat, +o.lng] : null;
+  const geo = st.settings && st.settings.geocode;
+  openModal(`<div class="card-h"><h2>${ic('konum')}${esc(o.title || 'Konum seç')}</h2><button class="btn" onclick="pickClose(false)">Vazgeç</button></div>
+  ${geo ? `<form class="row" style="flex-wrap:nowrap;gap:8px;margin-bottom:8px" onsubmit="event.preventDefault();pickSearch(this.q.value)">
+    <input name="q" value="${esc(o.q || '')}" placeholder="Adres, ilçe, il (ör. Atatürk Cad. 12 Bornova İzmir)" maxlength="200"><button class="btn">Adresten bul</button></form>
+    <div id="pickRes"></div>` : ''}
+  <div id="pickMap" class="map" data-noi18n style="height:min(52vh,420px)"></div>
+  <div class="row" style="justify-content:space-between;margin-top:10px">
+    <span class="muted" id="pickTxt">${PICK.at ? `Seçili: ${PICK.at[0].toFixed(6)}, ${PICK.at[1].toFixed(6)}` : 'Haritada noktaya tıklayın; işaret sürüklenerek düzeltilebilir.'}</span>
+    <button class="btn primary" id="pickOk" onclick="pickClose(true)" ${PICK.at ? '' : 'disabled'}>Bu konumu kullan</button></div>
+  ${geo ? '<p class="muted" style="margin-bottom:0">Adres arama OpenStreetMap Nominatim ile yapılır: yazdığınız adres metni bu servise gönderilir. Sonucu haritada kontrol edin; gerekirse işareti kapıya / rampaya sürükleyin.</p>' : ''}`);
+  loadLeaflet().then(okk => {
+    const el = document.getElementById('pickMap'); if (!el) return;
+    if (!okk) { el.innerHTML = `<div class="empty">${ic('cevrimdisi')} Harita yüklenemedi (internet gerekli). Konumu elle “enlem, boylam” biçiminde girin.</div>`; return; }
+    const dp = st.settings && st.settings.depot;
+    PICK.map = L.map(el, { tap: false });
+    baseLayers(PICK.map);
+    PICK.mk = null;
+    if (PICK.at) pickSet(PICK.at[0], PICK.at[1], 16);
+    else PICK.map.setView(dp ? [dp.lat, dp.lng] : [39.0, 35.0], dp ? 11 : 6);
+    PICK.map.on('click', e => pickSet(e.latlng.lat, e.latlng.lng));
+    setTimeout(() => PICK.map && PICK.map.invalidateSize(), 50);
+  });
+}
+function pickSet(lat, lng, zoom) {
+  PICK.at = [+lat.toFixed(6), +lng.toFixed(6)];
+  if (PICK.map) {
+    if (!PICK.mk) { PICK.mk = L.marker(PICK.at, { draggable: true, keyboard: false }).addTo(PICK.map); PICK.mk.on('dragend', () => { const q = PICK.mk.getLatLng(); PICK.at = [+q.lat.toFixed(6), +q.lng.toFixed(6)]; pickShow(); }); }
+    else PICK.mk.setLatLng(PICK.at);
+    if (zoom) PICK.map.setView(PICK.at, zoom);
+  }
+  pickShow();
+}
+function pickShow() {
+  const t = document.getElementById('pickTxt'), b = document.getElementById('pickOk');
+  if (t) t.textContent = `Seçili: ${PICK.at[0].toFixed(6)}, ${PICK.at[1].toFixed(6)}`;
+  if (b) b.disabled = false;
+}
+async function pickSearch(q) {
+  const box = document.getElementById('pickRes'); if (!box) return;
+  box.innerHTML = '<p class="muted">Aranıyor…</p>';
+  try {
+    const r = await api('GET', '/api/geocode?q=' + encodeURIComponent(q), null, false, 12000);
+    if (r.errors) { box.innerHTML = `<div class="flash warn">${r.errors.map(esc).join('<br>')}</div>`; return; }
+    if (!r.results.length) { box.innerHTML = '<div class="flash warn">Adres bulunamadı. Daha kısa yazmayı (ilçe, il) deneyin ya da haritadan işaretleyin.</div>'; return; }
+    PICK.res = r.results;
+    box.innerHTML = `<div class="stops" style="margin-bottom:8px">${r.results.map((x, i) => `<div class="list-item" style="cursor:pointer" onclick="pickSet(PICK.res[${i}].lat,PICK.res[${i}].lng,17)"><small data-noi18n>${esc(x.label)}</small></div>`).join('')}</div>`;
+    pickSet(r.results[0].lat, r.results[0].lng, 17);
+  } catch (e) { box.innerHTML = ''; }
+}
+function pickClose(save) {
+  const o = PICK.o, at = PICK.at;
+  if (PICK.map) { PICK.map.remove(); PICK.map = null; PICK.mk = null; }
+  closeModal(); PICK.o = null;
+  if (!o) return;
+  if (save && at) o.done(at[0], at[1]);
+  if (o.back) o.back();
+}
+// Kullanım yerleri
+function pickPickupLoc(k) {
+  const d = ui.pkDraft || {}, cur = parseLoc(d[k]) || [];
+  pickLoc({ title: k === 'loc' ? 'Alım noktası konumu' : 'Varış konumu', lat: cur[0], lng: cur[1], q: k === 'loc' ? [d.address, d.city].filter(Boolean).join(', ') : d.destName || '',
+    done: (lat, lng) => { ui.pkDraft[k] = `${lat}, ${lng}`; }, back: () => pickupForm() });
+}
+function pickDepotLoc() {
+  const inp = document.getElementById('depotLoc'), cur = parseLoc(inp && inp.value) || [];
+  const keep = inp ? inp.value : '';
+  pickLoc({ title: 'Depo konumu', lat: cur[0], lng: cur[1], q: '',
+    done: (lat, lng) => { const i = document.getElementById('depotLoc'); if (i) { i.value = `${lat}, ${lng}`; i.focus(); toast('Konum forma yazıldı; kaydetmek için “Kaydet”e basın.'); } }, back: () => { const i = document.getElementById('depotLoc'); if (i && !i.value) i.value = keep; } });
+}
+// Sipariş formu (yeni araç ve düzenleme): o → düzenlenen sipariş nesnesi, rr → formu yeniden çizen işlev
+function pickOrderLoc(o, rr) {
+  if (!o) return;
+  pickLoc({ title: `Teslimat konumu${o.no ? ' · ' + o.no : ''}`, lat: o.lat, lng: o.lng, q: [o.address, o.district, o.city].filter(Boolean).join(', ') || o.shipToName || '',
+    done: (lat, lng) => { o.lat = String(lat); o.lng = String(lng); }, back: rr });
+}
+
 // Ofis detay penceresindeki dağıtım bölümü
 function dispatchPanel(s) {
   const pk = (st.pickups || []).filter(p => p.shipId === s.id), dv = s.orders.filter(o => o.delivered), reqs = s.requests || [];

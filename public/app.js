@@ -35,6 +35,7 @@ async function refresh() {
   st = await api('GET', '/api/state');
   applyPending();
   dispatchNotify();
+  roadSync();
   if (st.me.role === 'ofis') {
     const now = new Set(st.shipments.flatMap(s => openIssues(s).map(u => s.id + '|' + u.code)));
     if (seenIssues) { const fresh = st.shipments.flatMap(s => openIssues(s).filter(u => !seenIssues.has(s.id + '|' + u.code)).map(u => `${s.plate} · ${u.code} (${ISSUE[u.issue.type]})`));
@@ -700,7 +701,8 @@ function orderDetails(o, path, rr, key, lines) {
   const ci = cleanOrderInfo(o), n = ORDER_FIELDS.filter(f => ci[f.k] != null && ci[f.k] !== false).length
     + (o.lines || []).reduce((a, l) => a + LINE_FIELDS.filter(f => l[f.k]).length, 0);
   const groups = Object.entries(ORDER_GROUPS).map(([g, name]) => `<h4 class="gh">${esc(name)}</h4>
-    <div class="grid g4">${ORDER_FIELDS.filter(f => f.g === g).map(f => `<div${wideF(f) ? ' class="span2"' : ''}>${infoInput(f, o[f.k], path, rr)}</div>`).join('')}</div>`).join('');
+    <div class="grid g4">${ORDER_FIELDS.filter(f => f.g === g).map(f => `<div${wideF(f) ? ' class="span2"' : ''}>${infoInput(f, o[f.k], path, rr)}</div>`).join('')}
+    ${g === 'teslim' ? `<div style="display:flex;align-items:flex-end"><button type="button" class="btn sm" style="width:100%" onclick="pickOrderLoc(${path},function(){${rr}})">${ic('konum')}Haritadan seç / adresten bul</button></div>` : ''}</div>`).join('');
   const ls = `<h4 class="gh">Ürün satırları: lot ve son kullanma tarihi</h4>` + lines.map((l, j) => `<div class="lrow"><small><b>${l.qty} × ${esc(prod(l.pid).name)}</b></small>
     <div class="grid g4">${LINE_FIELDS.map(f => `<div>${infoInput(f, (o.lines[j] || {})[f.k], `${path}.lines[${j}]`, rr)}</div>`).join('')}</div></div>`).join('');
   return `<details class="isec osec" ${ui.open[key] ? 'open' : ''} ontoggle="ui.open[${J(key)}]=this.open">

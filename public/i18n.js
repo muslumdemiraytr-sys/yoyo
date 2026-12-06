@@ -44,11 +44,13 @@
     if (!t || depth > 2 || !/[A-Za-zÇĞİÖŞÜçğıöşü]/.test(t)) return v;
     depth++;
     try {
-      var r = match(t);
+      // " · " ile birleşik listede parçalar önce denenir: "{0} / {1} t" gibi kalıplar ayraç üzerinden taşmasın
+      var r = EN.hasOwnProperty(t) ? EN[t] : null;
       if (r == null && t.indexOf(' · ') > 0) {
         var h2 = false, p2 = t.split(' · ').map(function (x) { var y = match(x); if (y != null) { h2 = true; return y; } return x; });
         if (h2) r = p2.join(' · ');
       }
+      if (r == null) r = match(t);
       if (r == null && t.indexOf(', ') > 0) {
         var hit = false, parts = t.split(', ').map(function (x) { var y = match(x); if (y != null) { hit = true; return y; } return x; });
         if (hit) r = parts.join(', ');
