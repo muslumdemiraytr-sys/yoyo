@@ -213,7 +213,10 @@ function view(u) {
   const ids = new Set(sh.map(s => s.id));
   const pickups = u.role === 'ofis' ? db.pickups : db.pickups.filter(p => ids.has(p.shipId));
   return { me: pubUser(u), products: db.products, users: db.users.map(pubUser), shipments: sh, pickups, version, demo: DEMO,
-    settings: { depot: db.settings.depot, route: db.settings.route, autoAssign: db.settings.autoAssign, label: db.settings.label },
+    settings: { depot: db.settings.depot, route: db.settings.route, autoAssign: db.settings.autoAssign, label: db.settings.label,
+      road: process.env.YOYO_ROAD !== '0', geocode: process.env.YOYO_GEOCODE !== '0',
+      // Google harita katmanı: Render'da GOOGLE_MAPS_KEY tanımlıysa (tarayıcı anahtarıdır; Google Cloud'da alan adıyla kısıtlayın)
+      mapKey: ['ofis', 'sofor'].includes(u.role) ? (process.env.GOOGLE_MAPS_KEY || '') : '' },
     gs1: u.role === 'ofis' ? { prefix: db.settings.gs1Prefix, ext: db.settings.gs1Ext, next: db.settings.ssccNext } : undefined };
 }
 
@@ -339,6 +342,53 @@ function assignPickup(p, s, who) {
   log(s, who, `ALIM EKLENDİ: ${p.no} · ${p.customer} · ${p.qty} parça (${f.stopNo}. durak, +${fmt(f.addKm)} km).${f.notes.length ? ' ' + f.notes.join(' ') : ''}`, f.notes.length ? 'warn' : 'info');
   return null;
 }
+
+/* ---------- dış servisler: yol ağı (OSRM) ve adres arama (Nominatim) ----------
+   İkisi de OpenStreetMap verisiyle çalışan ücretsiz genel sunuculardır; kullanım kuralları gereği istekler
+   seyrek (≥ 1,1 sn arayla), önbellekli ve tanımlı bir User-Agent ile gönderilir. OSRM'e yalnızca koordinat gider
+   (müşteri adı / adres gitmez); Nominatim'e yalnızca ofisin aradığı adres metni gider. Kapatmak için
+   YOYO_ROAD=0 / YOYO_GEOCODE=0. Adresler değiştirilebilir: OSRM_URL, NOMINATIM_URL. */
+const OSRM_URL = (process.env.OSRM_URL || 'https://router.project-osrm.org').replace(/\/$/, '');
+const NOMINATIM_URL = (process.env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
+const UA = 'YOYO-depo-yonetimi/2.0 (+https://github.com/muslumdemiraytr-sys/yoyo)';
+let extQ = Promise.resolve(), extLast = 0, roadDown = 0;
+function getJSON(u, ms = 6000) {
+  // sıraya alınır: iki dış istek arasında en az 1,1 sn
+  const run = () => new Promise((resolve, reject) => {
+    const wait = Math.max(0, extLast + 1100 - Date.now());
+    setTimeout(() => {
+      extLast = Date.now();
+      const rq = https.get(u, { headers: { 'User-Agent': UA, Accept: 'application/json', 'Accept-Language': 'tr' }, timeout: ms }, r => {
+        let d = ''; r.setEncoding('utf8'); r.on('data', c => { d += c; if (d.length > 4e6) rq.destroy(new Error('yanıt çok büyük')); });
+        r.on('end', () => { if (r.statusCode !== 200) return reject(new Error('HTTP ' + r.statusCode)); try { resolve(JSON.parse(d)); } catch (e) { reject(e); } });
+      });
+      rq.on('timeout', () => rq.destroy(new Error('zaman aşımı'))); rq.on('error', reject);
+    }, wait);
+  });
+  const p = extQ.then(run, run); extQ = p.catch(() => {}); return p;
+}
+const roadOn = () => process.env.YOYO_ROAD !== '0' && Date.now() > roadDown;
+// Eksik nokta çiftleri için tek bir OSRM "table" isteği (en çok 80 nokta); hata olursa 2 dk kuş uçuşuna düşer
+async function ensureRoad(pts) {
+  const u = E.roadMissing(pts).slice(0, 80);
+  if (u.length < 2 || !roadOn()) return false;
+  try {
+    const j = await getJSON(`${OSRM_URL}/table/v1/driving/${u.map(p => p.lng.toFixed(5) + ',' + p.lat.toFixed(5)).join(';')}?annotations=distance,duration`);
+    if (j.code !== 'Ok') throw new Error(j.code || 'OSRM');
+    E.roadPut(u, j.distances.map(r => r.map(v => v == null ? null : v / 1000)), j.durations.map(r => r.map(v => v == null ? null : v / 60)));
+    return true;
+  } catch (e) { roadDown = Date.now() + 120000; console.warn('Yol ağı verisi alınamadı (kuş uçuşu kullanılacak):', e.message); return false; }
+}
+// Aktif araçların, alımların ve deponun tüm noktaları
+function routePts(extra) {
+  const pts = [];
+  if (E.hasLoc(db.settings.depot)) pts.push(db.settings.depot);
+  db.shipments.filter(s => s.status !== 'BOS').forEach(s => { if (E.hasLoc(s.pos)) pts.push(s.pos); s.orders.forEach(o => { if (!o.delivered && E.hasLoc(o)) pts.push(o); }); });
+  db.pickups.filter(p => ['BEKLIYOR', 'ATANDI', 'ALINDI'].includes(p.status)).forEach(p => { if (E.hasLoc(p)) pts.push(p); if (p.dlat != null) pts.push({ lat: p.dlat, lng: p.dlng }); });
+  (extra || []).forEach(p => { if (E.hasLoc(p)) pts.push(p); });
+  return pts;
+}
+const geoCache = new Map();
 
 /* ---------- saha işlemleri ---------- */
 const ACTIONS = {
@@ -689,8 +739,33 @@ async function api(req, res, url) {
     return send(res, 200, { flash });
   }
 
+  // yol ağı mesafeleri (ofis ve şoför ekranındaki rota hesabı için): yalnızca koordinat alır
+  if (p === '/api/road' && m === 'POST') {
+    if (!['ofis', 'sofor'].includes(u.role)) return send(res, 403, { error: 'Bu işlem için yetkiniz yok.' });
+    const b = await body(req, 20000);
+    const pts = (Array.isArray(b.pts) ? b.pts : []).slice(0, 80).map(x => ({ lat: num(x && x.lat), lng: num(x && x.lng) })).filter(x => x.lat != null && x.lng != null && Math.abs(x.lat) <= 90 && Math.abs(x.lng) <= 180);
+    const okk = await ensureRoad(pts);
+    const u2 = [...new Map(pts.map(x => [E.roadKey(x), x])).values()], out = [];
+    u2.forEach(a => u2.forEach(c => { if (a !== c) { const k = E.roadKey(a) + '|' + E.roadKey(c), r = E.roadGet(k); if (r) out.push([k, Math.round(r.km * 1000) / 1000, Math.round(r.min * 10) / 10]); } }));
+    return send(res, 200, { ok: okk || !E.roadMissing(pts).length, pairs: out });
+  }
+
   // ---- yalnızca ofis ----
   if (u.role !== 'ofis') return send(res, 403, { error: 'Bu işlem için yetkiniz yok.' });
+
+  // adresten konum (Nominatim): ofisin yazdığı adres metni dışarı gider, sonuç önbelleğe alınır
+  if (p === '/api/geocode' && m === 'GET') {
+    if (process.env.YOYO_GEOCODE === '0') return send(res, 200, { errors: ['Adres arama kapalı (YOYO_GEOCODE=0).'] });
+    const q = String(url.searchParams.get('q') || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (q.length < 3) return send(res, 200, { errors: ['Aramak için en az 3 karakter girin.'] });
+    if (geoCache.has(q)) return send(res, 200, { results: geoCache.get(q) });
+    try {
+      const j = await getJSON(`${NOMINATIM_URL}/search?format=jsonv2&limit=6&countrycodes=tr&addressdetails=0&q=${encodeURIComponent(q)}`);
+      const results = (Array.isArray(j) ? j : []).map(x => ({ lat: +(+x.lat).toFixed(6), lng: +(+x.lon).toFixed(6), label: String(x.display_name || '').slice(0, 200) })).filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lng));
+      if (geoCache.size > 500) geoCache.clear();
+      geoCache.set(q, results); return send(res, 200, { results });
+    } catch (e) { return send(res, 200, { errors: ['Adres arama servisine ulaşılamadı. Konumu haritadan işaretleyin.'] }); }
+  }
 
   if (p === '/api/preview' && m === 'POST') {
     const b = await body(req);
@@ -721,6 +796,7 @@ async function api(req, res, url) {
     const { p: x, e } = cleanPickup(await body(req, 20000)); if (e.length) return send(res, 200, { errors: e });
     const pk = Object.assign(x, { id: uid('A'), no: 'AL-' + String(db.settings.pickupNext++).padStart(4, '0'), status: 'BEKLIYOR', createdAt: Date.now(), log: [{ t: Date.now(), who: u.name, msg: 'Alım talebi oluşturuldu.' }] });
     db.pickups.push(pk);
+    await ensureRoad(routePts());
     let msg = `${pk.no} oluşturuldu.`;
     const best = E.suggestPickup(pk, db.shipments, db.products, db.pickups, db.settings)[0];
     if (!best || !best.ok) { pk.reason = best ? `Uygun araç yok: ${best.s.plate} · ${best.why.join(' ')}` : 'Uygun araç yok: aktif araç bulunmuyor.'; msg += ' Uygun araç yok; talep beklemede, ofis uyarıldı.'; }
@@ -735,6 +811,7 @@ async function api(req, res, url) {
     if (mm[2] === 'assign') {
       if (pk.status !== 'BEKLIYOR') return send(res, 200, { errors: ['Yalnızca araç bekleyen talep atanabilir.'] });
       const s = db.shipments.find(x => x.id === b.shipId && x.status !== 'BOS'); if (!s) return send(res, 200, { errors: ['Araç bulunamadı ya da boşaltılmış.'] });
+      await ensureRoad(routePts());
       const r = assignPickup(pk, s, u.name); if (r) return send(res, 200, { errors: [r] });
     } else if (mm[2] === 'unassign') {
       if (pk.status !== 'ATANDI') return send(res, 200, { errors: ['Talep bir araca atanmış değil ya da yük zaten alındı.'] });
@@ -751,14 +828,15 @@ async function api(req, res, url) {
   }
   if (p === '/api/settings/route' && m === 'POST') {
     const b = await body(req, 10000), e = [];
-    const lat = num(b.lat), lng = num(b.lng), speed = num(b.speed), rf = num(b.roadFactor), sv = num(b.service);
+    const lat = num(b.lat), lng = num(b.lng), speed = num(b.speed), rf = num(b.roadFactor), sv = num(b.service), tf = b.truckFactor == null || b.truckFactor === '' ? E.ROUTE_DEF.truckFactor : num(b.truckFactor);
     if ((lat == null) !== (lng == null) || (lat != null && !(Math.abs(lat) <= 90 && Math.abs(lng) <= 180))) e.push('Depo konumu için geçerli enlem ve boylam girin.');
     if (!(speed >= 10 && speed <= 120)) e.push('Ortalama hız 10–120 km/sa olmalı.');
     if (!(rf >= 1 && rf <= 2.5)) e.push('Yol katsayısı 1,0–2,5 arası olmalı.');
     if (!(sv >= 1 && sv <= 240)) e.push('Varsayılan durak süresi 1–240 dakika olmalı.');
+    if (!(tf >= 1 && tf <= 2)) e.push('Kamyon süre katsayısı 1,0–2,0 arası olmalı.');
     if (e.length) return send(res, 200, { errors: e });
     db.settings.depot = lat == null ? null : { name: String(b.name || 'Depo').trim().slice(0, 60) || 'Depo', lat, lng };
-    db.settings.route = { speed, roadFactor: rf, service: sv, returnDepot: b.returnDepot !== false };
+    db.settings.route = { speed, roadFactor: rf, service: sv, truckFactor: tf, returnDepot: b.returnDepot !== false };
     db.settings.autoAssign = !!b.autoAssign;
     await changed(); return send(res, 200, { ok: true });
   }

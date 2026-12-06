@@ -254,12 +254,14 @@ Ofis Paneli → **Etiket yazıcısı · Zebra GK420d** bölümünden etiket boyu
 
 Ofis → **Dağıtım ve Alım** sekmesi; şoför → **Rotam** ekranı.
 
-- **Konum:** sipariş bilgilerinde *Konum · enlem / boylam*, *Kesin teslim saati* ve *Boşaltma süresi* alanları; depo konumu *Depo ve rota ayarları*nda. Konum Google Haritalar'da noktaya sağ tıklanıp kopyalanabilir.
-- **Rota planlama:** öncelik sırası (1) kapasite ve alım→teslim sırası, (2) acil / yüksek öncelikli siparişin kesin saati ve penceresi, (3) toplam yol. Mesafe kuş uçuşu × yol katsayısı, süre ortalama hızla tahmin edilir; **canlı trafik verisi kullanılmaz**. Yetişilemeyen acil teslimat için gerekçeli uyarı çıkar; acil sipariş güvenlik ve kapasite kurallarını delmez.
-- **Rota ve yerleşim birlikte:** yükleme başlamadan kaydedilen rota, teslim sırasını yükleme planına aktarır (ilk teslimatın yükü kapı tarafına). Ağırlık, istif, kırılganlık ve ADR kuralları planda yine önce gelir. Aks yükü ayrıca hesaplanmaz.
+- **Konum:** sipariş bilgilerinde *Konum · enlem / boylam*, *Kesin teslim saati* ve *Boşaltma süresi* alanları; depo konumu *Depo ve rota ayarları*nda. Konum düğmesiyle (📍) **haritada işaretlenir** ya da **adresten bulunur** (OpenStreetMap Nominatim; yazılan adres metni bu servise gider). Google Haritalar'dan kopyalanan “38.4237, 27.1428” biçimi de kabul edilir.
+- **Rota planlama:** öncelik sırası (1) kapasite ve alım→teslim sırası, (2) acil / yüksek öncelikli siparişin kesin saati ve penceresi, (3) toplam yol. Mesafe ve süre **yol ağından** alınır (OSRM · OpenStreetMap, ücretsiz; dışarıya yalnızca koordinat gider) ve süre kamyon katsayısıyla (varsayılan ×1,2) çarpılır. Yol verisi alınamazsa kuş uçuşu × yol katsayısı ve ortalama hıza düşer. **Canlı trafik verisi kullanılmaz**. Yetişilemeyen acil teslimat için gerekçeli uyarı çıkar; acil sipariş güvenlik ve kapasite kurallarını delmez.
+- **Rota ve yerleşim birlikte:** yükleme başlamadan kaydedilen rota, teslim sırasını yükleme planına aktarır (ilk teslimatın yükü kapı tarafına). Ağırlık, istif, kırılganlık ve ADR kuralları planda yine önce gelir.
+- **Aks yükü (tahmini):** yükleme planındaki yerleşime göre ön / arka (tırda çekici ön, tahrik ve dorse aks grubu) aks yükü hesaplanır. Sınırlar: tahrik aksı 11,5 t, üçlü dorse aks grubu 24 t, ön aks tipik üretici sınırı; ön aks toplamın %20'sinin altına düşerse uyarı çıkar. Kısa ve ağır yük kabine yığılıp aks aşılırsa plan yükü kapıya doğru kaydırır (öndeki boşluğa takoz / bariyer). Rotada her teslimattan sonra ağırlık merkezi yeniden hesaplanır; bir aks aşılırsa o sıra ve o alım geçersiz sayılır. Değerler tipik araç ölçülerine dayanır; ruhsat ve kantar ölçümünün yerini tutmaz.
 - **Yük alım talepleri:** adres/konum, hazır olma ve en geç saat, parça sayısı, ölçü, ağırlık, istif, ADR, gıda, soğuk zincir ve varış (depo ya da başka adres). Sistem her aracı dener: her duraktan sonraki yük (kg, hacim, taban alanı), uyumluluk, acil teslimatlara etkisi ve ek yol; teslimatlarla boşalan kapasite yeniden kullanılır. Varsayılan olarak öneriyi ofis onaylar; ayarlardan otomatik atama açılabilir (yalnızca mühürsüz, sorunsuz araç). Uygun araç yoksa talep **Araç bekliyor** durumunda kalır ve ofis uyarılır.
 - **Mühürlü / gümrüklü araç:** yola çıkmış araca alım eklenebilir; alım noktasında yeni mühür numarası zorunludur ve eski → yeni mühür olay kaydına yazılır. Gümrüklü yükte değişim gümrük yetkilisi gözetiminde yapılmalıdır.
-- **Şoför ekranı:** harita (OpenStreetMap), sıralı duraklar ve tahmini saatler, acil işaretleri, sıradaki durağın adresi, yetkilisi, yükü ve notu, **Navigasyonu aç** (Google Haritalar), teslim / alım / bırakma onayı, **Ofise bildir** (gecikme, adres, müşteri yok, hasar, sıra değişikliği, araç arızası). Ofis rotayı değiştirince şoföre bildirim gider.
+- **Harita:** OpenStreetMap varsayılandır. Render'da `GOOGLE_MAPS_KEY` tanımlanırsa haritanın sağ üstünden **Google Haritalar** katmanı seçilebilir (Google Map Tiles API; ücretli olabilir).
+- **Şoför ekranı:** harita, sıralı duraklar ve tahmini saatler, acil işaretleri, sıradaki durağın adresi, yetkilisi, yükü ve notu, **Navigasyonu aç** (Google Haritalar), teslim / alım / bırakma onayı, **Ofise bildir** (gecikme, adres, müşteri yok, hasar, sıra değişikliği, araç arızası). Ofis rotayı değiştirince şoföre bildirim gider.
 - **Araç durumu:** *Sevke Hazır* → **Dağıtımda** (yola çıkış) → **Boşaltıldı · Beklemede**. Teslim edilmemiş sipariş varken boşaltma açıklama ister; atanmış ama alınmamış alımlar yeniden *Araç bekliyor*a döner. Depoya getirilen alım yükü araç boşaltılınca teslim edilmiş sayılır.
 - **Rapor:** zamanında teslim oranı, acil teslimat başarısı, ortalama dağıtım süresi, yük alımı sayısı.
 - Şoför personeli Ofis Paneli → Personel ve Erişim'den **Şoför** rolüyle eklenir ve araca *Dağıtım ve Alım* ekranından atanır. Şoför yalnızca kendi aracını ve o araçtaki siparişlerin teslim iletişim bilgisini görür.
@@ -317,6 +319,10 @@ Canlı kullanımda **demo modunu açmayın**.
 | `YOYO_DATA` | `./data` | Veri klasörü |
 | `YOYO_DEMO` | kapalı | `1` ise demo düğmeleri görünür |
 | `DATABASE_URL` | yok | PostgreSQL bağlantı adresi; tanımlıysa kalıcı veritabanı kullanılır |
+| `GOOGLE_MAPS_KEY` | yok | Google harita katmanı için tarayıcı API anahtarı (Google Cloud'da *Map Tiles API* açık, anahtar alan adıyla kısıtlı olmalı) |
+| `YOYO_ROAD` | açık | `0` ise yol ağı (OSRM) kullanılmaz, kuş uçuşu tahmin edilir |
+| `YOYO_GEOCODE` | açık | `0` ise adresten konum bulma (Nominatim) kapanır |
+| `OSRM_URL` / `NOMINATIM_URL` | genel sunucular | Kendi OSRM / Nominatim sunucunuz varsa adresi |
 
 ## İnternette yayınlama (Render)
 
@@ -345,5 +351,5 @@ Render'ın ücretsiz planında disk kalıcı değildir; `DATABASE_URL` olmadan h
 ## Sınırlar ve sonraki adımlar
 
 - Planlama motoru kural tabanlı bir optimizasyondur (ağırlık, istif, kırılganlık, ADR, taban yerleşimi). Gerçek yükleme verisi biriktikçe öğrenen bir modelle geliştirilebilir.
-- Rota tahmini canlı trafik kullanmaz; trafik sağlayıcısı (ör. Google Routes, HERE, TomTom), alım atamasında ofis onayının kalıcı kuralı, teslim/alım kanıtı (imza, fotoğraf) ve dinamik rota güncelleme kuralları açık karar olarak duruyor.
+- Rota canlı trafik kullanmaz; genel OSRM ve Nominatim sunucuları hafif kullanım içindir (yoğun kullanımda kendi sunucunuz ya da ücretli sağlayıcı gerekir). Trafik sağlayıcısı (ör. Google Routes, HERE, TomTom), alım atamasında ofis onayının kalıcı kuralı, teslim/alım kanıtı (imza, fotoğraf) ve dinamik rota güncelleme kuralları açık karar olarak duruyor.
 - ERP/WMS ile doğrudan (API) entegrasyon, LiDAR tarama ve kamera ile otomatik doğrulama vizyondaki sonraki sürümlerdir.
