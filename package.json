@@ -6,7 +6,8 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "demo": "YOYO_DEMO=1 node server.js"
+    "demo": "YOYO_DEMO=1 node server.js",
+    "test": "node tests/run.js"
   },
   "engines": {
     "node": ">=18"
