@@ -1,0 +1,97 @@
+# YOYO test iş akışı: her PR ve dal güncellemesinde testleri GitHub üzerinde, geçici bir PostgreSQL ile koşturur.
+# Canlı veritabanına, Render'a ya da gerçek veriye bağlanmaz; sır (secret) kullanmaz.
+name: Testler
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches:
+      - main
+      - faz3-guvenlik
+      - 'faz*'
+      - 'feature/**'
+      - 'feat/**'
+      - 'fix/**'
+      - 'hotfix/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Testler (dosya deposu + PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          # Tek kullanımlık CI kapsayıcısı: yalnızca bu iş için açılır, dışarıya kapalıdır, parola gerekmez.
+          POSTGRES_USER: yoyotest
+          POSTGRES_DB: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        # Sağlık kontrolü geçmeden iş adımları başlamaz.
+        options: >-
+          --health-cmd "pg_isready -U yoyotest -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      NODE_ENV: test
+      # Testler yalnızca yerel (localhost) bir PostgreSQL'e izin verir; her takım geçici yoyo_test_* veritabanı açıp siler.
+      TEST_DATABASE_URL: postgres://yoyotest@localhost:5432/postgres
+      # Dış servislere çıkılmaz.
+      YOYO_ROAD: '0'
+      YOYO_GEOCODE: '0'
+      YOYO_WEBHOOK_RETRY_MS: '100'
+      TZ: Europe/Istanbul
+
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v4
+
+      - name: Node.js kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Bağımlılıkları kur
+        run: npm ci
+
+      - name: Sözdizimi denetimi (node --check)
+        run: |
+          set -e
+          for f in $(git ls-files '*.js'); do node --check "$f"; done
+
+      - name: PostgreSQL hazır mı
+        run: node -e "const pg=require('pg');const c=new pg.Client(process.env.TEST_DATABASE_URL);c.connect().then(()=>c.query('select version()')).then(r=>{console.log(r.rows[0].version);return c.end()}).catch(e=>{console.error(e.message);process.exit(1)})"
+
+      # npm test:
+      #  - dosya deposu: Faz 1, Faz 2 (motor + uçtan uca), Faz 3 (motor + uçtan uca), Güvenlik
+      #  - PostgreSQL (TEST_DATABASE_URL): Faz 1 uçtan uca + PostgreSQL bütünlük (şema sürümleri, yalnızca-ekleme tabloları, yeniden açılış)
+      # Güvenlik takımı yalnızca dosya deposunda koşar: bazı adımları veri dosyasını (db.json) doğrudan düzenler.
+      - name: npm test (dosya deposu + Faz 1 PostgreSQL + PostgreSQL bütünlük)
+        run: npm test
+
+      - name: Faz 2 ve Faz 3 uçtan uca (PostgreSQL)
+        run: node tests/pg-suites.js
+
+      - name: Hata olursa sunucu günlüklerini sakla
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-sunucu-gunlukleri
+          path: /tmp/yoyo-test-*/server.log
+          if-no-files-found: ignore
+          retention-days: 7
