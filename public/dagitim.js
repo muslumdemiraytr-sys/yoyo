@@ -25,7 +25,7 @@ const parseLoc = t => { const m = /^\s*(-?\d{1,2}(?:[.,]\d+)?)\s*[,;\s]\s*(-?\d{
 const locText = (lat, lng) => lat != null && lng != null ? `${lat}, ${lng}` : '';
 async function dAct(id, action, data) {
   try {
-    const r = await api('POST', `/api/shipments/${id}/${action}`, data || {}), f = r.flash || {};
+    const r = await api('POST', `/api/shipments/${id}/${action}`, Object.assign({}, data || {}, opMeta(byId(id)))), f = r.flash || {};
     toast(f.type === 'err' ? '⚠ ' + f.msg : f.msg || 'Tamam'); feedback(f.type === 'err' ? 'err' : 'ok');
     await refresh(); if (f.type !== 'err' && $('#modal') && !$('#modal').hidden && ui.tab === 'ofis') detail(id);
     return f;
@@ -69,7 +69,7 @@ function roadSync() {
   if (!st || !['ofis', 'sofor'].includes(st.me.role) || !(st.settings && st.settings.road) || ui.roadBusy || Date.now() < (ui.roadNext || 0)) return;
   const pts = [];
   if (st.settings.depot) pts.push(st.settings.depot);
-  st.shipments.filter(s => s.status !== 'BOS').forEach(s => { if (s.pos) pts.push(s.pos); s.orders.forEach(o => { if (!o.delivered && o.lat != null) pts.push(o); }); });
+  st.shipments.filter(s => !YE.isClosed(s) && s.status !== 'PLANLANDI').forEach(s => { if (s.pos) pts.push(s.pos); s.orders.forEach(o => { if (!o.delivered && o.lat != null) pts.push(o); }); });
   (st.pickups || []).filter(p => ['BEKLIYOR', 'ATANDI', 'ALINDI'].includes(p.status)).forEach(p => { if (p.lat != null) pts.push(p); if (p.dlat != null) pts.push({ lat: p.dlat, lng: p.dlng }); });
   const miss = YE.roadMissing(pts);
   if (miss.length < 2) return;
@@ -174,25 +174,25 @@ function routeTable(s, r) {
 
 /* =================== OFİS: DAĞITIM VE ALIM =================== */
 function vDispatch() {
-  const ships = st.shipments.filter(s => s.status !== 'BOS'), pk = st.pickups || [];
+  const ships = st.shipments.filter(s => !YE.isClosed(s) && s.status !== 'PLANLANDI'), pk = st.pickups || [];
   const waiting = pk.filter(p => p.status === 'BEKLIYOR'), reqs = st.shipments.flatMap(s => (s.requests || []).filter(r => r.open).map(r => ({ s, r })));
-  if (!ships.find(s => s.id === ui.dSel)) ui.dSel = (ships.find(s => s.status === 'YOLDA') || ships[ships.length - 1] || {}).id || null;
+  if (!ships.find(s => s.id === ui.dSel)) ui.dSel = (ships.find(s => ['YOLDA', 'TESLIMATTA'].includes(s.status)) || ships[ships.length - 1] || {}).id || null;
   const s = byId(ui.dSel), opt = !!(s && ui.opt && ui.opt[s.id]), r = s ? routeOf(s, { optimize: opt }) : null;
   ui.mapData = r && r.seq.length ? mapData(r) : null;
   const saved = (s && s.route && s.route.seq) || [], ids = r ? r.seq.map(x => x.id) : [];
   const dirty = r && ids.length && JSON.stringify(ids) !== JSON.stringify(saved.filter(i => ids.includes(i)).concat(ids.filter(i => !saved.includes(i))));
   const pre = s && ['ATANDI', 'HAZIR'].includes(s.status), drivers = st.users.filter(u => u.role === 'sofor' && u.active);
-  const bos = st.shipments.filter(x => x.status === 'BOS');
+  const bos = st.shipments.filter(x => YE.isClosed(x) && x.status !== 'IPTAL');
   return `
   ${waiting.length || reqs.length ? `<div class="flash warn">${ic('uyari')} <span>${[waiting.length ? `${waiting.length} alım talebi araç bekliyor` : '', reqs.length ? `${reqs.length} şoför talebi yanıt bekliyor` : ''].filter(Boolean).join(' · ')}</span></div>` : ''}
   <div class="card">
-    <div class="card-h"><h2>${ic('rota')}Araç rotaları</h2><span class="muted">${ships.length} aktif araç${bos.length ? ` · ${bos.length} boşaltıldı · beklemede` : ''}</span></div>
+    <div class="card-h"><h2>${ic('rota')}Araç rotaları</h2><span class="muted">${ships.length} aktif araç${bos.length ? ` · ${bos.length} kapanmış sefer` : ''}</span></div>
     ${ships.length ? `<div class="grid g3 veh-pick" style="margin-bottom:16px">${ships.map(x => `<div class="list-item ${x.id === ui.dSel ? 'sel' : ''}" data-sid="${esc(x.id)}" data-st="${x.status}" onclick="ui.dSel=${J(x.id)};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name}${drvName(x) ? ' · ' + esc(drvName(x)) : ''}</small></div>${badge(x.status)}</div>`).join('')}</div>` : `<div class="empty">${ill('bos-arac-listesi', 220)}Aktif araç yok.</div>`}
     ${s ? `
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
       <div class="row"><label for="drv" style="margin:0">Şoför</label><select id="drv" style="width:auto" onchange="dAct(${J(s.id)},'setDriver',{driverUserId:this.value})"><option value="">— atanmadı —</option>${drivers.map(d => `<option value="${esc(d.id)}" ${s.driverUserId === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>
       ${drivers.length ? '' : '<small class="muted">Ofis Paneli → Ayarlar → Personel ve Erişim’den “Şoför” rolüyle personel ekleyin.</small>'}</div>
-      <div class="row">${s.status === 'SEVK' ? `<button class="btn sm" onclick="dAct(${J(s.id)},'depart')">${ic('rota')}Yola çıktı</button>` : ''}${['SEVK', 'YOLDA'].includes(s.status) ? `<button class="btn sm" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Boşaltıldı · beklemeye al</button>` : ''}</div>
+      <div class="row">${s.status === 'SEVK' ? `<button class="btn sm" onclick="dAct(${J(s.id)},'depart')">${ic('rota')}Yola çıktı</button>` : ''}${YE.onRoad(s) ? `<button class="btn sm" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Boşaltıldı · beklemeye al</button>` : ''}</div>
     </div>
     ${r.warnings.length ? `<div class="flash warn">${r.warnings.map(w => ic('uyari') + esc(w)).join('<br>')}</div>` : ''}
     ${r.seq.length ? '<div id="mapSlot" class="map"></div>' : ''}
@@ -488,9 +488,9 @@ function dispatchPanel(s) {
   if (!isDone(s) && !s.driverUserId && !pk.length && !s.route) return '';
   return `<div class="sub" style="margin:14px 0"><h3 style="margin-top:0" class="ih">${ic('rota')}Dağıtım</h3>
     <div class="row" style="justify-content:space-between"><span>${drvName(s) ? 'Şoför: <b>' + esc(drvName(s)) + '</b>' : '<span class="muted">Şoför atanmadı</span>'}${s.times.departed ? ' · Yola çıkış ' + fdt(s.times.departed) : ''}${s.times.emptied ? ' · Boşaltıldı ' + fdt(s.times.emptied) : ''}</span>
-      <div class="row">${s.status === 'SEVK' ? `<button class="btn sm" onclick="dAct(${J(s.id)},'depart')">Yola çıktı</button>` : ''}${['SEVK', 'YOLDA'].includes(s.status) ? `<button class="btn sm" onclick="markEmpty(${J(s.id)})">Boşaltıldı · beklemeye al</button>` : ''}<button class="btn sm ghost" onclick="closeModal();ui.dSel=${J(s.id)};go('dagitim')">Rotayı aç</button></div></div>
+      <div class="row">${s.status === 'SEVK' ? `<button class="btn sm" onclick="dAct(${J(s.id)},'depart')">Yola çıktı</button>` : ''}${YE.onRoad(s) ? `<button class="btn sm" onclick="markEmpty(${J(s.id)})">Boşaltıldı · beklemeye al</button>` : ''}<button class="btn sm ghost" onclick="closeModal();ui.dSel=${J(s.id)};go('dagitim')">Rotayı aç</button></div></div>
     ${s.emptyNote ? `<p class="muted" style="margin:6px 0 0">Boşaltma notu: ${esc(s.emptyNote)}</p>` : ''}
-    ${isDone(s) ? `<p style="margin:8px 0 0">Teslimat: <b>${dv.length}/${s.orders.length}</b>${dv.length ? ' · ' + dv.map(o => `${esc(o.no)} <small class="muted">(${fdt(o.delivered.t)}${o.delivered.note ? ' · ' + esc(o.delivered.note) : ''})</small>`).join(', ') : ''}</p>` : ''}
+    ${isDone(s) ? `<p style="margin:8px 0 0">Teslimat: <b>${dv.length}/${s.orders.length}</b>${dv.length ? ' · ' + dv.map(o => `${esc(o.no)} ${podTag(o)} <small class="muted">(${fdt(o.delivered.t)}${o.delivered.note ? ' · ' + esc(o.delivered.note) : ''})</small>`).join(', ') : ''}</p>` : ''}
     ${(s.reseals || []).length ? `<p style="margin:8px 0 0">${ic('muhur')}Mühür değişimleri: ${s.reseals.map(r => `${esc(r.old)} → <b>${esc(r.no)}</b> <small class="muted">(${esc(r.at)} · ${esc(r.who)} · ${fdt(r.t)})</small>`).join(', ')}</p>` : ''}
     ${pk.length ? `<p style="margin:8px 0 0">${ic('alim')}Alımlar: ${pk.map(p => `${esc(p.no)} · ${esc(p.customer)} <span class="badge b-off">${PICKUP_STATUS[p.status]}</span>`).join(', ')}</p>` : ''}
     ${reqs.map(q => `<div class="row req" style="justify-content:space-between"><div><span class="tag t-adr">${DRIVER_REQ[q.type]}</span>${q.ref ? ' · ' + esc(q.ref) : ''} · <small>${esc(q.who)} · ${fdt(q.t)}${q.note ? ' · ' + esc(q.note) : ''}${q.open ? '' : ` · <b>Kapandı</b>${q.answer ? ': ' + esc(q.answer) : ''}`}</small></div>${q.open ? `<button class="btn sm" onclick="closeReq(${J(s.id)},${J(q.id)})">Yanıtla ve kapat</button>` : ''}</div>`).join('')}
@@ -501,21 +501,22 @@ function dispatchPanel(s) {
 function vDriver() {
   const mine = st.shipments;
   if (!mine.length) return `<div class="card"><div class="empty">${ill('bos-arac-listesi', 220)}Size atanmış araç yok. Ofis sizi bir araca şoför olarak atadığında rotanız burada görünür.</div></div>`;
-  const active = mine.filter(s => ['SEVK', 'YOLDA'].includes(s.status));
+  const active = mine.filter(s => YE.onRoad(s));
   if (!mine.find(s => s.id === ui.drSel)) ui.drSel = (active[0] || mine.find(s => !isDone(s)) || mine[mine.length - 1]).id;
-  const s = byId(ui.drSel), r = routeOf(s), on = ['SEVK', 'YOLDA'].includes(s.status), x = r.seq[0], l = r.legs[0];
+  const s = byId(ui.drSel), r = routeOf(s), on = YE.onRoad(s), x = r.seq[0], l = r.legs[0];
   ui.mapData = r.seq.length ? mapData(r) : null;
   const pick = mine.length > 1 ? `<div class="grid g3 veh-pick" style="margin-bottom:16px">${[...mine].reverse().map(v => `<div class="list-item ${v.id === ui.drSel ? 'sel' : ''}" data-sid="${esc(v.id)}" data-st="${v.status}" onclick="ui.drSel=${J(v.id)};render()"><div><b>${esc(v.plate)}</b><br><small>${VT[v.vtype].name}</small></div>${badge(v.status)}</div>`).join('')}</div>` : '';
   const fresh = ui.routeAt && Date.now() - ui.routeAt < 60000;
   return `${pick}
   <div class="card">
     <div class="card-h"><div><h2>${ic('kamyon')}${esc(s.plate)}</h2><small>${VT[s.vtype].name} · ${s.orders.filter(o => o.delivered).length}/${s.orders.length} teslimat${isDone(s) && s.seal ? ' · Mühür ' + esc(((s.reseals || []).slice(-1)[0] || {}).no || s.seal) : ''}</small></div>${badge(s.status)}</div>
+    ${on && YE.sealClosed(s) ? `<div class="flash">${ic('muhur')}Araç mühürlü. İlk durakta kapıyı açmadan önce mühür kontrolü istenecek.</div>` : ''}${on ? approvalBanner(s) : ''}
     ${fresh ? `<div class="flash warn fx">${ic('rota')}Rotanız ofis tarafından güncellendi. Durak sırasını kontrol edin.</div>` : ''}
     ${!on && !isDone(s) ? `<div class="flash">${ic('bekliyor')}Araç depoda yükleniyor (${STATUS[s.status]}). Sevke hazır olunca rotanız başlar; aşağıdaki sıra ön plandır.</div>` : ''}
-    ${s.status === 'BOS' ? `<div class="flash ok">${ic('tamam')}Araç boşaltıldı · beklemede${s.times.emptied ? ' (' + fdt(s.times.emptied) + ')' : ''}.</div>` : ''}
+    ${s.status === 'BOS' ? `<div class="flash ok">${ic('tamam')}Araç boşaltıldı · beklemede${s.times.emptied ? ' (' + fdt(s.times.emptied) + ')' : ''}.</div>` : ''}${YE.isClosed(s) && s.status !== 'BOS' ? `<div class="flash ${s.status === 'TESLIM' ? 'ok' : 'warn'}">${ic(s.status === 'TESLIM' ? 'tamam' : 'uyari')}<span>Sefer sonucu: <b>${STATUS[s.status]}</b></span></div>` : ''}
     <div class="row">${s.status === 'SEVK' ? `<button class="btn cta" onclick="dAct(${J(s.id)},'depart')">${ic('rota')}Yola çıktım</button>` : ''}
-      ${on ? `<button class="btn" onclick="driverRequest(${J(s.id)})">${ic('sorun-uyari')}Ofise bildir</button>` : ''}
-      ${s.status === 'YOLDA' ? `<button class="btn ${r.seq.length ? '' : 'primary'}" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Araç boşaldı · beklemeye al</button>` : ''}</div>
+      ${on ? `<button class="btn" onclick="driverRequest(${J(s.id)})">${ic('sorun-uyari')}Ofise bildir</button><button class="btn" onclick="reqModal(${J(s.id)},'reqSeal')">${ic('muhur')}Mühür sorunu / değişimi</button>` : ''}
+      ${['YOLDA', 'TESLIMATTA'].includes(s.status) ? `<button class="btn ${r.seq.length ? '' : 'primary'}" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Araç boşaldı · beklemeye al</button>` : ''}</div>
   </div>
   ${r.warnings.length && on ? `<div class="flash warn">${r.warnings.map(w => ic('uyari') + esc(w)).join('<br>')}</div>` : ''}
   ${docWaitCard()}
@@ -525,7 +526,7 @@ function vDriver() {
   ${loadCard(s)}`;
 }
 function nextStop(s, x, l, n) {
-  const ref = stopRef(s, x) || {}, on = ['SEVK', 'YOLDA'].includes(s.status);
+  const ref = stopRef(s, x) || {}, on = YE.onRoad(s);
   const addr = x.kind === 'X' ? [ref.destName, ref.destAddress].filter(Boolean).join(', ') : [ref.address, ref.district, ref.city].filter(Boolean).join(', ');
   const who = x.kind === 'D' ? [ref.contactName, ref.contactPhone] : x.kind === 'P' ? [ref.contactName, ref.contactPhone] : [];
   const what = x.kind === 'D' ? Object.entries(live(s).filter(u => u.order === ref.no).reduce((a, u) => { a[prod(u.pid).name] = (a[prod(u.pid).name] || 0) + 1; return a; }, {})).map(([k, v]) => `${v} × ${esc(k)}`).join(', ')
@@ -544,7 +545,7 @@ function nextStop(s, x, l, n) {
       ${who[0] || who[1] ? `<dt>Yetkili</dt><dd>${esc(who[0] || '')}${who[1] ? ` · <a href="tel:${esc(String(who[1]).replace(/[^\d+]/g, ''))}">${esc(who[1])}</a>` : ''}</dd>` : ''}
       ${x.kind === 'D' && ref.codAmount ? `<dt>Kapıda tahsilat</dt><dd>${fmt(ref.codAmount)} ${esc(ref.currency || '')}</dd>` : ''}
       ${note ? `<dt>Not</dt><dd>${esc(note)}</dd>` : ''}
-      ${x.kind === 'P' && ['SEVK', 'YOLDA'].includes(s.status) ? `<dt>Mühür</dt><dd>${ic('muhur')}Araç mühürlü: yük alındıktan sonra yeni mühür takın ve numarasını girin.</dd>` : ''}</dl>
+      ${x.kind === 'P' && YE.onRoad(s) ? `<dt>Mühür</dt><dd>${ic('muhur')}Araç mühürlü: yük alındıktan sonra yeni mühür takın ve numarasını girin.</dd>` : ''}</dl>
     <div class="row" style="margin-top:14px">${act}<a class="btn" href="${esc(navUrl(x))}" target="_blank" rel="noopener">${ic('rota')}Navigasyonu aç</a>${on ? `<button class="btn" onclick="driverRequest(${J(s.id)},${J(x.kind === 'D' ? ref.no : ref.no || '')})">${ic('sorun-uyari')}Sorun bildir</button>` : ''}</div>
   </div>`;
 }
@@ -558,7 +559,8 @@ function loadCard(s) {
   </tbody></table></div></div>`;
 }
 // MT işi: yük bırakılınca teslim evrakı istenir
-async function driverDrop(sid, pid) {
+function driverDrop(sid, pid) { sealGate(sid, () => driverDropNow(sid, pid)); }
+async function driverDropNow(sid, pid) {
   const f = await dAct(sid, 'drop', { pid });
   if (f && f.type !== 'err' && (pickupBy(pid) || {}).mtId) driverDoc(sid, pid);
 }
@@ -588,8 +590,30 @@ async function sendDoc() {
   const f = await dAct(D.sid, 'podoc', { pid: D.pid, photos: D.pages, docNo: D.docNo, note: D.note });
   if (f && f.type !== 'err') { ui.doc = null; closeModal(); }
 }
-function driverDeliver(id, no) { const note = prompt(`${no} teslim edildi olarak kaydedilecek.\nNot (teslim alan kişi, eksik vb. · isteğe bağlı):`, ''); if (note !== null) dAct(id, 'deliver', { no, note }); }
-function driverPickup(id, pid) {
+/* Teslim anında mühür kontrolü: araç mühürlüyken ilk işlemden önce mühür numarası okunur, sağlamlığı işaretlenir, fotoğrafı çekilir.
+   Numara uyuşmaz ya da mühür kırıksa açıklama zorunludur; durum ofise bildirilir ve teslimata devam edilir. */
+function sealGate(id, then) {
+  const s = byId(id); if (!s || !YE.sealClosed(s)) return then();
+  ui.sv = { id, then, photo: null, intact: true };
+  openModal(`<div class="card-h"><h2>${ic('muhur')}Mühür kontrolü · ${esc(s.plate)}</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
+  <p class="muted" style="margin-top:0">Kapıyı açmadan önce mührün numarasını okutun ya da yazın, sağlam olup olmadığını işaretleyin ve fotoğrafını çekin. Sonra mührü açıp teslimata geçin.</p>
+  <form onsubmit="event.preventDefault();sendSealVerify(this)">
+    <label>Mühür numarası</label><div class="scan"><input name="no" autocapitalize="characters" required><button type="button" class="btn" onclick="camScan(c=>{document.querySelector('#modal [name=no]').value=c})" aria-label="Kamerayla okut">${ic('kamera-kanit')}</button></div>
+    <label style="margin-top:10px">Mühür durumu</label><div class="row"><label class="row" style="margin:0;color:var(--ink)"><input type="radio" name="intact" value="1" checked style="width:auto"> Sağlam</label><label class="row" style="margin:0;color:var(--ink)"><input type="radio" name="intact" value="0" style="width:auto"> Kırık / hasarlı</label></div>
+    <label style="margin-top:10px">Açıklama (numara uyuşmuyorsa ya da mühür hasarlıysa zorunlu)</label><input name="note" maxlength="300">
+    <div class="row" style="margin-top:12px"><button type="button" class="btn sm" onclick="pickPhoto(d=>{ui.sv.photo=d;document.getElementById('svph').textContent='Fotoğraf eklendi'})">${ic('kamera')} Mühür fotoğrafı (zorunlu)</button><small id="svph" class="muted"></small></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn cta">Mührü kaydet ve aç</button></div>
+  </form>`);
+}
+async function sendSealVerify(f) {
+  const v = ui.sv; if (!v) return; if (!v.photo) return toast('⚠ Mührün fotoğrafını çekin.');
+  const fl = await dAct(v.id, 'sealVerify', { no: f.no.value, intact: f.intact.value === '1', note: f.note.value, photo: v.photo });
+  if (!fl || fl.type === 'err') return;
+  closeModal(); ui.sv = null; v.then();
+}
+function driverDeliver(id, no) { sealGate(id, () => podModal(id, no)); }
+function driverPickup(id, pid) { sealGate(id, () => driverPickupNow(id, pid)); }
+function driverPickupNow(id, pid) {
   const p = pickupBy(pid), seal = prompt(`${p.no} · ${p.customer}\nYük alındıktan sonra araca takılan YENİ mühür numarası:`, '');
   if (seal === null) return; if (!seal.trim()) return toast('⚠ Yeni mühür numarası zorunlu.');
   dAct(id, 'pickup', { pid, newSeal: seal });

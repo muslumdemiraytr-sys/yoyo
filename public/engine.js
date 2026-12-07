@@ -1,20 +1,22 @@
 /* YOYO – ortak kurallar ve yükleme planlama motoru (sunucu + tarayıcı) */
 (function (root) {
   const VT = {
-    tir:      { name: 'Tır · 13,6 m',     L: 1360, W: 245, H: 270, max: 24000, tare: 14500 },
-    kamyon:   { name: 'Kamyon · 7,2 m',   L: 720,  W: 245, H: 250, max: 10000, tare: 7500 },
-    kamyonet: { name: 'Kamyonet · 4,2 m', L: 420,  W: 210, H: 220, max: 3000,  tare: 2800 }
+    // max: azami yük (kg) · maxGross: azami yüklü ağırlık (kg, tipik; ruhsattaki değer esastır) · door: arka kapı açıklığı (cm, tipik)
+    tir:      { name: 'Tır · 13,6 m',     L: 1360, W: 245, H: 270, max: 24000, tare: 14500, maxGross: 40000, door: { w: 244, h: 265 } },
+    kamyon:   { name: 'Kamyon · 7,2 m',   L: 720,  W: 245, H: 250, max: 10000, tare: 7500,  maxGross: 18000, door: { w: 240, h: 240 } },
+    kamyonet: { name: 'Kamyonet · 4,2 m', L: 420,  W: 210, H: 220, max: 3000,  tare: 2800,  maxGross: 6000, door: { w: 200, h: 205 } }
   };
-  const STATUS = { ATANDI: 'Atandı', HAZIR: 'Yükler Doğrulandı', YUKLENIYOR: 'Yükleniyor', YUKLENDI: 'Kantar Bekliyor', TARTILDI: 'Mühür Bekliyor', SEVK: 'Sevke Hazır', YOLDA: 'Dağıtımda', BOS: 'Boşaltıldı · Beklemede' };
-  // Depodaki iş bitmiş araçlar (sevke hazır, dağıtımda, boşaltılıp beklemede): plaka yeni göreve atanabilir
-  const DONE = ['SEVK', 'YOLDA', 'BOS'];
+  const STATUS = { PLANLANDI: 'Planlandı', ATANDI: 'Atandı', HAZIR: 'Yükler Doğrulandı', YUKLENIYOR: 'Yükleniyor', YUKLENDI: 'Kantar Bekliyor', TARTILDI: 'Mühür Bekliyor', SEVK: 'Sevke Hazır', YOLDA: 'Yola Çıktı', TESLIMATTA: 'Teslimatta',
+    TESLIM: 'Teslim Edildi', KISMI: 'Kısmi Teslimat', TESLIM_EDILEMEDI: 'Teslim Edilemedi', IADE: 'İade', IPTAL: 'İptal', BOS: 'Boşaltıldı · Beklemede' };
+  // Depodaki iş bitmiş araçlar (sevke hazır, yolda, teslimatta, kapanmış ya da iptal): plaka yeni göreve atanabilir
+  const DONE = ['SEVK', 'YOLDA', 'TESLIMATTA', 'TESLIM', 'KISMI', 'TESLIM_EDILEMEDI', 'IADE', 'IPTAL', 'BOS'];
   const isDone = s => DONE.includes(typeof s === 'string' ? s : s.status);
   const PHOTO_STAGES = [
     { id: 'bos',  name: 'Boş araç (yükleme öncesi)', at: 0 },
     { id: 'yari', name: 'Yüklemenin yarısı', at: 0.5 },
     { id: 'son',  name: 'Yükleme tamamlandı (kapı kapanmadan)', at: 1 }
   ];
-  const TOL = 0.03; // kantar toleransı ±%3
+  const TOL = 0.03; // kantar toleransı ±%3 (varsayılan; ofis ayarlardan değiştirebilir)
   const norm = s => String(s == null ? '' : s).trim().toUpperCase();
   const fmt = n => Number(n || 0).toLocaleString((typeof window !== 'undefined' && window.I18N && window.I18N.loc) || 'tr-TR', { maximumFractionDigits: 1 });
   const pct = n => (typeof window !== 'undefined' && window.I18N && window.I18N.lang === 'en') ? fmt(n * 100) + '%' : '%' + fmt(n * 100);
@@ -32,6 +34,38 @@
     if (m && isSSCC(m[1])) return m[1];
     if (/^\d{18}$/.test(c) && isSSCC(c)) return c;
     return norm(s);
+  }
+  /* GS1 uygulama tanımlayıcılarını (AI) çözer: (00) SSCC, (01)/(02) GTIN, (10) lot, (17) SKT, (21) seri, (37) adet.
+     Parantezli ("(01)0869…(10)LOT5"), FNC1 (GS, \u001d) ayraçlı ve ayraçsız (sabit uzunluklu AI'lar önde) biçimler. */
+  const AI_FIXED = { '00': 18, '01': 14, '02': 14, '11': 6, '13': 6, '15': 6, '17': 6 };
+  const AI_VAR = { '10': 20, '21': 20, '37': 8 };
+  function parseGS1(raw) {
+    let s = String(raw == null ? '' : raw).trim().replace(/^\u001d+/, '').replace(/^\][A-Za-z]\d/, '').replace(/^\u001d+/, '');
+    const out = {};
+    if (/^\(\d{2,4}\)/.test(s)) {
+      const re = /\((\d{2,4})\)([^(]*)/g; let m;
+      while ((m = re.exec(s))) out[m[1]] = m[2].replace(/\u001d/g, '').trim();
+    } else {
+      s = s.replace(/\s/g, '');
+      if (!/^\d{2}/.test(s)) return null;
+      let i = 0;
+      while (i < s.length) {
+        const ai = s.slice(i, i + 2);
+        if (AI_FIXED[ai]) { out[ai] = s.slice(i + 2, i + 2 + AI_FIXED[ai]); i += 2 + AI_FIXED[ai]; if (s[i] === '\u001d') i++; }
+        else if (AI_VAR[ai]) { let j = s.indexOf('\u001d', i + 2); if (j < 0) j = s.length; out[ai] = s.slice(i + 2, Math.min(j, i + 2 + AI_VAR[ai])); i = j + 1; }
+        else break;
+      }
+    }
+    if (!Object.keys(out).length) return null;
+    const ymd = v => /^\d{6}$/.test(v || '') ? `20${v.slice(0, 2)}-${v.slice(2, 4)}-${v.slice(4, 6) === '00' ? '28' : v.slice(4, 6)}` : null;
+    const r = {};
+    if (out['00'] && isSSCC(out['00'])) r.sscc = out['00'];
+    if (out['01'] || out['02']) r.gtin = (out['01'] || out['02']).replace(/^0(\d{13})$/, '$1');
+    if (out['10']) r.lot = norm(out['10']);
+    if (out['17']) r.expiry = ymd(out['17']);
+    if (out['21']) r.serial = norm(out['21']);
+    if (out['37']) r.count = +out['37'];
+    return Object.keys(r).length ? r : null;
   }
   // Araçta kalan (ofisin çıkarmadığı) birimler ve kararı bekleyen sorunlar
   const live = s => s.units.filter(u => !u.removed);
@@ -87,7 +121,9 @@
      - Taban satır satır, en verimli yön seçilerek doldurulur
      - Çok duraklı teslimatta (siparişlerde teslim sırası varsa) son durağın yükü kabine, ilk durağınki
        kapıya yüklenir (LIFO); farklı durakların yükleri üst üste konmaz */
-  function makePlan(units, products, vtype, orders) {
+  function makePlan(units, products, vtype, orders, opts) {
+    opts = opts || {};
+    const access = SEL.loadSide[opts.access] ? opts.access : 'ARKA';
     units = units.filter(u => !u.removed); // ofisin çıkardığı birimler plana girmez
     const vt = VT[vtype];
     const P = id => products.find(p => p.id === id) || { name: '?', l: 0, w: 0, h: 0, kg: 0 };
@@ -110,6 +146,7 @@
         // ürün kartındaki istif sınırları: azami kat ve üstüne binebilecek azami yük
         const n = st.units.length + 1;
         if ([...st.units, it].some(x => x.maxLayers && n > x.maxLayers)) continue;
+        if ([...st.units, it].some(x => x.maxStackCm && st.h + it.h > x.maxStackCm)) continue;
         if (st.units.some((x, j) => x.maxTopKg != null && st.units.slice(j + 1).reduce((a, y) => a + y.kg, 0) + it.kg > x.maxTopKg)) continue;
         st.units.push(it); st.h += it.h; st.kg += it.kg; return true;
       }
@@ -120,20 +157,26 @@
     fr.forEach(it => { if (!tryStack(it)) newStack(it, false); });
     adr.forEach(it => newStack(it, true));
     const order = stacks.slice().sort((a, b) => b.stop - a.stop || a.adr - b.adr || b.kg - a.kg);
-    let rowX = 0, rowDepth = 0, rowY = 0, row = 0;
+    let rowX = 0, rowDepth = 0, rowY = 0, row = 0, rowStop = null;
     const placed = [], unplaced = [];
     for (const st of order) {
-      const opts = [[st.l, st.w], [st.w, st.l]].filter(([, c]) => c <= vt.W);
-      if (!opts.length) { unplaced.push(st); continue; }
+      const ori = [[st.l, st.w], [st.w, st.l]].filter(([, c]) => c <= vt.W);
+      if (!ori.length) { unplaced.push(st); continue; }
       let ch = null;
-      if (rowDepth > 0) ch = opts.filter(([a, c]) => a <= rowDepth && rowY + c <= vt.W).sort((p, q) => q[0] - p[0])[0] || null;
+      // yandan boşaltmada bir sıra tek durağa ait olmalı: aynı sırada başka durağın yükü önünü kapatır
+      if (rowDepth > 0 && !(access === 'YAN' && rowStop !== st.stop)) ch = ori.filter(([a, c]) => a <= rowDepth && rowY + c <= vt.W).sort((p, q) => q[0] - p[0])[0] || null;
       if (!ch) {
-        const best = opts.map(([a, c]) => ({ a, c, sc: Math.floor(vt.W / c) * st.l * st.w / a })).sort((p, q) => q.sc - p.sc || p.c - q.c)[0];
+        const best = ori.map(([a, c]) => ({ a, c, sc: Math.floor(vt.W / c) * st.l * st.w / a })).sort((p, q) => q.sc - p.sc || p.c - q.c)[0];
         if (rowX + rowDepth + best.a > vt.L) { unplaced.push(st); continue; }
-        rowX += rowDepth; rowY = 0; rowDepth = best.a; row++; ch = [best.a, best.c];
+        rowX += rowDepth; rowY = 0; rowDepth = best.a; row++; ch = [best.a, best.c]; rowStop = st.stop;
       }
       Object.assign(st, { x: rowX, y: rowY, dl: ch[0], dw: ch[1], row });
       rowY += ch[1]; placed.push(st);
+    }
+    // yanal denge: eksik dolan sıralar kasanın ortasına alınır (yandan boşaltmada kenarda kalır)
+    if (access !== 'YAN') for (const r of new Set(placed.map(st => st.row))) {
+      const rs = placed.filter(st => st.row === r), used = Math.max(...rs.map(st => st.y + st.dw)), off = Math.floor((vt.W - used) / 2);
+      if (off > 0) rs.forEach(st => { st.y += off; });
     }
     const seq = [];
     placed.forEach((st, i) => {
@@ -175,10 +218,229 @@
       if (aw.length) warnings.push(...aw);
       notes.push('Tahmini aks yükleri: ' + axleText(stats.axle) + '.');
     }
+    const validation = planValidation(placed, unplaced, items, vt, vtype, Object.assign({}, opts, { access, orders }), stats, multi);
+    validation.physical.issues.concat(validation.weight.issues, validation.access.issues).forEach(i => { if (i.level === 'err' && !warnings.includes(i.msg)) warnings.push(i.msg); });
     return {
-      seq, stats, warnings, notes, unplaced: unplaced.length, overweight: totalKg > vt.max, createdAt: Date.now(),
-      stacks: placed.map(st => ({ x: st.x, y: st.y, dl: st.dl, dw: st.dw, adr: st.adr, codes: st.units.map(u => u.code) }))
+      seq, stats, warnings, notes, unplaced: unplaced.length, overweight: totalKg > vt.max, createdAt: Date.now(), access, validation, valid: validation.ok,
+      stacks: placed.map(st => ({ x: st.x, y: st.y, dl: st.dl, dw: st.dw, h: st.h, kg: st.kg, adr: st.adr, stop: multi ? (st.stop === 999 ? null : st.stop) : undefined, codes: st.units.map(u => u.code) }))
     };
+  }
+
+  /* ---- Yükleme planının üç bağımsız doğrulaması ----
+     a) Fiziksel yerleşim: kasa iç ölçüsü, arka kapı açıklığı, istif dayanımı (azami kat, üst yük, kırılgan, istiflenmez),
+        ADR birlikte yükleme yasağı / gıda ayrımı, yük sabitleme gereksinimi (EN 12195-1 sürtünme + üstten bağlama, basitleştirilmiş).
+     b) Ağırlık ve kapasite: toplam yük, azami yüklü ağırlık, aks yükleri, ağırlık merkezi (boyuna / yanal / düşey).
+     c) Teslimat erişilebilirliği: her durağın yükü, sonraki durakların yükü kaldırılmadan boşaltma yönünden (arka / yan / üst) alınabilmeli;
+        alıcının istediği boşaltma şekli araçla uyumlu olmalı.
+     Her doğrulama kendi sorun listesini üretir (level: 'err' engeller, 'warn' uyarır); sonuçlar birbirinden bağımsız hesaplanır. */
+  const SECURE = { mu: 0.3, muMat: 0.6, fwd: 0.8, side: 0.5, back: 0.5, ft: 4000, sinA: Math.sin(70 * Math.PI / 180) };
+  function securing(placed, vt) {
+    if (!placed.length) return { straps: 0, strapsMat: 0, frontGap: 0, rearGap: 0, blockedFwd: true };
+    const minX = Math.min(...placed.map(st => st.x)), maxX = Math.max(...placed.map(st => st.x + st.dl));
+    const blockedFwd = minX < 5; // yük kabin duvarına dayalıysa ileri yön blokajla karşılanır
+    const need = (mu, kg) => { const f = c => Math.max(0, (c - mu) * kg * 9.81 / (2 * mu * SECURE.sinA * SECURE.ft));
+      return Math.ceil(Math.max(f(SECURE.side), f(SECURE.back), blockedFwd ? 0 : f(SECURE.fwd)) - 1e-9); };
+    const straps = placed.reduce((a, st) => a + need(SECURE.mu, st.kg), 0), strapsMat = placed.reduce((a, st) => a + need(SECURE.muMat, st.kg), 0);
+    return { straps, strapsMat, frontGap: Math.round(minX), rearGap: Math.round(vt.L - maxX), blockedFwd };
+  }
+  const lvl = o => { o.ok = !o.issues.some(i => i.level === 'err'); o.level = !o.ok ? 'err' : o.issues.length ? 'warn' : 'ok'; return o; };
+  function planValidation(placed, unplaced, items, vt, vtype, opts, stats, multi) {
+    const phys = { issues: [], notes: [] }, wt = { issues: [], notes: [] }, acc = { issues: [], notes: [], perStop: [] };
+    const bad = (o, msg) => o.issues.push({ level: 'err', msg }), warn = (o, msg) => o.issues.push({ level: 'warn', msg });
+    const access = opts.access, door = vt.door || { w: vt.W, h: vt.H };
+    // a) fiziksel yerleşim
+    const seen = new Set();
+    items.forEach(it => {
+      if (seen.has(it.pid)) return; seen.add(it.pid);
+      const lo = Math.max(it.l, it.w), sh = Math.min(it.l, it.w);
+      if (it.h > vt.H || sh > vt.W || lo > vt.L) bad(phys, `${it.name}: ölçüsü ${it.l}×${it.w}×${it.h} cm, araç kasası ${vt.L}×${vt.W}×${vt.H} cm; sığmıyor.`);
+      else if (access === 'ARKA' && (it.h > door.h || sh > door.w)) bad(phys, `${it.name}: ${sh}×${it.h} cm kesitle arka kapı açıklığından (${door.w}×${door.h} cm) geçmiyor. Yandan ya da üstten yüklenen araç seçin.`);
+    });
+    if (unplaced.length) bad(phys, `${unplaced.reduce((a, st) => a + st.units.length, 0)} birim kasaya yerleşmiyor (taban uzunluğu yetersiz).`);
+    placed.forEach((st, i) => {
+      const us = st.units, n = i + 1;
+      if (st.h > vt.H) bad(phys, `İstif ${n}: yüksekliği ${st.h} cm, kasa iç yüksekliği ${vt.H} cm.`);
+      if (us.length > 1 && us.some(x => x.adr)) bad(phys, `İstif ${n}: tehlikeli madde (ADR) kolisi istiflenmiş.`);
+      us.forEach((x, j) => {
+        const above = us.slice(j + 1); if (!above.length) return;
+        const akg = above.reduce((a, y) => a + y.kg, 0);
+        if (x.stack === false) bad(phys, `İstif ${n}: ${x.name} istiflenemez, üstünde ${fmt(akg)} kg yük var.`);
+        else if (x.fragile) bad(phys, `İstif ${n}: ${x.name} kırılgan, üstüne yük konmaz.`);
+        else if (x.maxTopKg != null && akg > x.maxTopKg) bad(phys, `İstif ${n}: ${x.name} üzerinde ${fmt(akg)} kg; azami üst yük ${fmt(x.maxTopKg)} kg (ezilme).`);
+        if (x.maxLayers && us.length > x.maxLayers) bad(phys, `İstif ${n}: ${us.length} kat; ${x.name} en çok ${x.maxLayers} kat istiflenir.`);
+        if (x.maxStackCm && st.h > x.maxStackCm) bad(phys, `İstif ${n}: ${st.h} cm; ${x.name} için azami istif yüksekliği ${x.maxStackCm} cm.`);
+        if (above.some(y => y.kg > x.kg + 1e-9)) warn(phys, `İstif ${n}: ağır yük hafif yükün üstünde.`);
+      });
+    });
+    const ps = [...new Map(items.filter(i => i.adr).map(i => [i.pid, i])).values()];
+    for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) { const m = adrMixPair(ps[i], ps[j]); if (m) (m.level === 'err' ? bad : warn)(phys, m.msg); }
+    if (items.some(i => i.food) && ps.some(needsFoodSep)) warn(phys, 'Gıda ile zehirli / bulaşıcı madde (6.1, 6.2, 9) aynı araçta: bölme ya da en az 0,8 m ayrım gerekir (ADR 7.5.4).');
+    const sec = securing(placed, vt); phys.securing = sec;
+    if (placed.length) {
+      phys.notes.push(`Yük sabitleme gereksinimi (EN 12195-1, tahmini): sürtünme μ=0,3 ile ${sec.straps} üstten bağlama kayışı (STF 400 daN); kaymaz paspasla (μ=0,6) ${sec.strapsMat}.`);
+      if (!sec.blockedFwd) warn(phys, `Yükün önünde ${fmt(sec.frontGap)} cm boşluk var: ileri yönde blokaj (takoz / bariyer) ya da ek bağlama gerekir.`);
+      if (sec.rearGap > 30) phys.notes.push(`Kapı tarafında ${fmt(sec.rearGap)} cm boşluk: arka yöndeki kaymaya karşı bağlama ya da hava yastığı kullanın.`);
+    }
+    phys.volume = stats.volume; phys.floor = stats.floor;
+    phys.notes.push(`Hacim kullanımı ${pct(stats.volume)}, taban kullanımı ${pct(stats.floor)}.`);
+    if (items.some(i => i.thisSideUp)) phys.notes.push('“Bu taraf yukarı” ürünler yalnızca taban düzleminde döndürüldü.');
+    // b) ağırlık ve araç kapasitesi
+    const totalKg = stats.totalKg, tare = +opts.tare > 0 ? +opts.tare : vt.tare, gross = tare + totalKg;
+    if (totalKg > vt.max) bad(wt, `Toplam yük ${fmt(totalKg)} kg; azami yük ${fmt(vt.max)} kg.`);
+    if (gross > vt.maxGross) bad(wt, `Tahmini yüklü ağırlık ${fmt(gross)} kg; azami yüklü ağırlık ${fmt(vt.maxGross)} kg.`);
+    const ax = stats.axle;
+    if (ax) { ax.over.forEach(x => bad(wt, `${x.name}: tahmini ${fmt(x.kg)} kg, sınır ${fmt(x.max)} kg.`)); if (ax.lightFront) warn(wt, 'Ön aks yükü toplamın %20\'sinin altında; direksiyon ve fren güvenliği zayıflar.'); }
+    let m = 0, mx = 0, my = 0, mz = 0;
+    placed.forEach(st => { let z = 0; st.units.forEach(u => { m += u.kg; mx += u.kg * (st.x + st.dl / 2); my += u.kg * (st.y + st.dw / 2); mz += u.kg * (z + u.h / 2); z += u.h; }); });
+    const cog = m ? { x: Math.round(mx / m), y: Math.round(my / m), z: Math.round(mz / m) } : null;
+    if (cog) {
+      cog.xr = cog.x / vt.L; cog.yr = cog.y / vt.W; cog.zr = cog.z / vt.H;
+      const yOff = cog.y - vt.W / 2, heavy = totalKg >= 0.2 * vt.max;
+      if (heavy && Math.abs(yOff) > 0.1 * vt.W) warn(wt, `Ağırlık merkezi ortadan ${fmt(Math.abs(yOff))} cm ${yOff < 0 ? 'sola' : 'sağa'} kayık: ağır yükleri ortaya alın.`);
+      if (heavy && cog.z > 0.5 * vt.H) warn(wt, `Ağırlık merkezi yüksek (${fmt(cog.z)} cm): devrilme riski; ağır yükleri alt kata alın.`);
+    }
+    Object.assign(wt, { totalKg, tare, gross, maxKg: vt.max, maxGross: vt.maxGross, ratio: totalKg / vt.max, axles: ax ? ax.axles : null, cog });
+    wt.notes.push(`Yük ${fmt(totalKg)} / ${fmt(vt.max)} kg (${pct(totalKg / vt.max)}), tahmini yüklü ağırlık ${fmt(gross)} / ${fmt(vt.maxGross)} kg.`);
+    // c) teslimat sırasına göre erişilebilirlik
+    const ovl = (a1, a2, b1, b2) => Math.min(a2, b2) - Math.max(a1, b1) > 1;
+    const blockers = st => {
+      if (access === 'UST') return [];
+      const later = placed.filter(t => t !== st && t.stop > st.stop);
+      if (access === 'ARKA') return later.filter(t => t.x >= st.x + st.dl - 1 && ovl(t.y, t.y + t.dw, st.y, st.y + st.dw));
+      const xs = later.filter(t => ovl(t.x, t.x + t.dl, st.x, st.x + st.dl));
+      const left = xs.filter(t => t.y + t.dw <= st.y + 1), right = xs.filter(t => t.y >= st.y + st.dw - 1);
+      return left.length && right.length ? left.concat(right) : [];
+    };
+    const stops = [...new Set(placed.map(st => st.stop))].sort((a, b) => a - b);
+    const nameOf = k => k === 999 ? 'Sırasız' : k + '. durak';
+    if (!multi) acc.notes.push('Tek durak: boşaltma sırası kısıtı yok.');
+    else stops.forEach(k => {
+      const sts = placed.filter(st => st.stop === k), by = new Set();
+      sts.forEach(st => blockers(st).forEach(t => by.add(t.stop)));
+      const ords = [...new Set(sts.flatMap(st => st.units.map(u => u.order)))];
+      acc.perStop.push({ stop: k === 999 ? null : k, orders: ords, units: sts.reduce((a, st) => a + st.units.length, 0), ok: !by.size, blockedBy: [...by].map(x => x === 999 ? null : x) });
+      if (by.size) bad(acc, `${nameOf(k)} (${ords.join(', ')}): yükü ${[...by].sort((a, b) => a - b).map(nameOf).join(', ')} yükünün arkasında kalıyor; boşaltmak için başka yük indirilmesi gerekir.`);
+    });
+    const sideTxt = { ARKA: 'arkadan', YAN: 'yandan', UST: 'üstten' };
+    (opts.orders || []).forEach(o => {
+      if (!o.unloadSide || access === 'UST' || o.unloadSide === access) return;
+      const on = o.label || o.no;
+      if (o.unloadSide === 'YAN' && access === 'ARKA') bad(acc, `${on}: alıcıda rampa yok, yandan boşaltma isteniyor; araç yalnızca arkadan açılıyor.`);
+      else warn(acc, `${on}: alıcı ${sideTxt[o.unloadSide]} boşaltma istiyor; araç ${sideTxt[access]} yükleniyor. Aracın bu yönde kapısı olduğunu doğrulayın.`);
+    });
+    acc.access = access;
+    lvl(phys); lvl(wt); lvl(acc);
+    return { physical: phys, weight: wt, access: acc, ok: phys.ok && wt.ok && acc.ok };
+  }
+
+  /* ---- ADR uygunluk motoru ----
+     ADR 2025: 1.1.3.6 (taşıma birimi başına muafiyet, puan), 3.4 sınırlı miktar (LQ), 3.5 istisnai miktar (EQ), 5.2 işaret / etiket,
+     5.3.2 turuncu plaka, 5.4.1 taşıma evrakı, 5.4.3 yazılı talimat, 7.5.2 birlikte yükleme yasağı, 7.5.4 gıda ayrımı,
+     8.1.4 / 8.1.5 yangın söndürücü ve ekipman, 8.2.1 sürücü eğitim belgesi.
+     Basitleştirmeler: sınıf 1 alt bölümleri ayrı tutulmaz (uyumluluk grubu S = 1.4S kabul edilir); Tablo A'daki UN'ye özgü özel
+     hükümler uygulanmaz; taşıma kategorisi kartta yoksa ambalaj grubundan tahmin edilir ve uyarı verilir. Nihai sorumluluk
+     işletmenin tehlikeli madde güvenlik danışmanındadır. */
+  const ADR_MULT = { 0: Infinity, 1: 50, 2: 3, 3: 1, 4: 0 };
+  const ADR_MODE = { YOK: 'Tehlikeli madde yok', EQ: 'Yalnızca istisnai miktar (EQ, 3.5)', LQ: 'Yalnızca sınırlı miktar (LQ, 3.4)', MUAF: '1.1.3.6 muafiyeti (≤ 1000 puan)', TAM: 'Tam ADR kapsamında' };
+  const TUNNEL_ORDER = ['B', 'B/D', 'B/E', 'C', 'C/D', 'C/E', 'D', 'D/E', 'E'];
+  const adrLabels = p => p && p.adr ? [String(p.adr)].concat(String(p.secondaryHazard || '').split(/[\s,;\/+]+/).filter(x => x && SEL.adr[x] && x !== String(p.adr))) : [];
+  function adrCat(p) {
+    if (p.adrCategory != null && p.adrCategory !== '' && ADR_MULT[p.adrCategory] !== undefined) return { cat: +p.adrCategory, est: false };
+    const c = String(p.adr), pg = p.packingGroup;
+    return { cat: pg === 'I' ? 1 : pg === 'II' ? 2 : pg === 'III' ? 3 : (c === '1' || c === '2.3') ? 1 : c === '2.2' ? 3 : c === '7' ? 0 : 2, est: true };
+  }
+  // 7.5.2.2 (basitleştirilmiş): aynı grup; S her grupla; C, D, E, G kendi aralarında
+  const explCompat = (a, b) => !a || !b ? null : a === b || a === 'S' || b === 'S' || ('CDEG'.includes(a) && 'CDEG'.includes(b));
+  // İki ürünün aynı taşıma biriminde bulunması: null (sorun yok) ya da { level: 'err' | 'warn', msg }
+  function adrMixPair(p, q) {
+    const pl = adrLabels(p), ql = adrLabels(q);
+    if (!pl.length || !ql.length || p.adrEQ || q.adrEQ) return null;
+    const pe = pl.includes('1'), qe = ql.includes('1');
+    if (!pe && !qe) return null; // 7.5.2.1: sınıf 1 dışındaki etiketler birbiriyle yüklenebilir
+    const nm = x => x.name + ' (' + adrLabels(x).join('+') + ')';
+    if (pe && qe) {
+      const c = explCompat(p.adrCompat, q.adrCompat);
+      if (c === null) return { level: 'warn', msg: `${nm(p)} ile ${nm(q)}: iki patlayıcı; ürün kartlarında uyumluluk grubu yok, ADR 7.5.2.2'ye göre kontrol edin.` };
+      return c ? null : { level: 'err', msg: `${nm(p)} ile ${nm(q)}: uyumluluk grupları ${p.adrCompat} / ${q.adrCompat} birlikte yüklenemez (ADR 7.5.2.2).` };
+    }
+    const ex = pe ? p : q, ot = pe ? q : p;
+    if (ex.adrCompat === 'S' || ot.unNo === '3536') return null;
+    if (ot.adrLQ) return { level: 'err', msg: `${nm(ex)} ile sınırlı miktar (LQ) ${ot.name} birlikte yüklenemez (ADR 7.5.2.4).` };
+    return { level: 'err', msg: `${nm(ex)} ile ${nm(ot)} aynı araca yüklenemez (ADR 7.5.2.1 birlikte yükleme tablosu).` };
+  }
+  const FOOD_SEP_UN9 = ['2212', '2315', '2590', '3151', '3152', '3245'];
+  const needsFoodSep = p => !!p.adr && !p.adrLQ && !p.adrEQ && adrLabels(p).some(l => l === '6.1' || l === '6.2' || (l === '9' && FOOD_SEP_UN9.includes(p.unNo)));
+  /* Taşıma birimindeki tehlikeli maddelerin değerlendirmesi. units: lojistik birimler; opts: { vtype } */
+  function adrAssess(units, products, opts) {
+    opts = opts || {};
+    const P = id => products.find(p => p.id === id) || {};
+    const by = new Map(), live_ = (units || []).filter(u => !u.removed);
+    live_.forEach(u => {
+      const p = P(u.pid); if (!p.adr) return;
+      if (!by.has(p.id)) { const c = adrCat(p); by.set(p.id, { pid: p.id, name: p.name, cls: String(p.adr), labels: adrLabels(p), un: p.unNo || '', psn: p.properName || '', pg: p.packingGroup || '', tunnel: p.tunnelCode || '', lq: !!p.adrLQ, eq: !!p.adrEQ, cat: c.cat, catEst: c.est, n: 0, qty: 0, kg: 0 }); }
+      const r = by.get(p.id); r.n++; r.qty += +p.adrQty > 0 ? +p.adrQty : (+p.netKg > 0 ? +p.netKg : +p.kg || 0); r.kg += +p.kg || 0;
+    });
+    const rows = [...by.values()], full = rows.filter(r => !r.lq && !r.eq);
+    rows.forEach(r => { r.qty = Math.round(r.qty * 10) / 10; r.points = r.lq || r.eq || r.cat === 0 ? 0 : Math.round(r.qty * ADR_MULT[r.cat] * 10) / 10; });
+    const cat0 = full.some(r => r.cat === 0), points = full.reduce((a, r) => a + r.points, 0);
+    const exempt = !!full.length && !cat0 && points <= 1000;
+    const mode = !rows.length ? 'YOK' : !full.length ? (rows.every(r => r.eq) ? 'EQ' : 'LQ') : exempt ? 'MUAF' : 'TAM';
+    const errors = [], warnings = [], notes = [], mix = [];
+    const ps = rows.map(r => P(r.pid));
+    for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) {
+      const m = adrMixPair(ps[i], ps[j]); if (m) { mix.push(Object.assign({ a: ps[i].id, b: ps[j].id }, m)); (m.level === 'err' ? errors : warnings).push(m.msg); }
+    }
+    const food = live_.some(u => P(u.pid).food), foodSep = food && ps.some(needsFoodSep);
+    if (foodSep) warnings.push('Gıda ile zehirli / bulaşıcı madde aynı araçta: bölme ya da en az 0,8 m ayrım gerekir (ADR 7.5.4).');
+    full.filter(r => !r.un || !r.psn).forEach(r => errors.push(`${r.name}: taşıma evrakı için UN numarası ve resmî taşıma adı zorunlu (ADR 5.4.1); ürün kartını tamamlayın.`));
+    full.filter(r => r.catEst).forEach(r => warnings.push(`${r.name}: ürün kartında taşıma kategorisi yok; ${r.cat}. kategori varsayıldı (1.1.3.6 puanı tahmini).`));
+    const lqKg = rows.filter(r => r.lq).reduce((a, r) => a + r.kg, 0), vt = VT[opts.vtype];
+    const lqVehicleMark = lqKg > 8000 && !!vt && vt.maxGross > 12000;
+    const tunnel = mode === 'TAM' ? TUNNEL_ORDER.find(t => full.some(r => r.tunnel === t)) || '' : '';
+    if (mode === 'MUAF') notes.push(`Toplam ${fmt(points)} puan ≤ 1000: 1.1.3.6 muafiyeti; turuncu plaka, yazılı talimat ve sürücü ADR belgesi gerekmez, taşıma evrakı gerekir.`);
+    if (mode === 'TAM') notes.push(cat0 ? '0. taşıma kategorisinde madde var: miktar ne olursa olsun tam ADR uygulanır.' : `Toplam ${fmt(points)} puan > 1000: tam ADR uygulanır.`);
+    if (tunnel) notes.push(`Tünel kısıtlama kodu: ${tunnel}.`);
+    return { has: rows.length > 0, mode, modeText: ADR_MODE[mode], rows, points, cat0, exempt, lqKg, lqVehicleMark, tunnel, foodSep, mix, errors, warnings, notes };
+  }
+  /* Yükleme ve sevk öncesi ADR kontrol listesi: maddeler yükün sınıfına ve muafiyet durumuna göre üretilir.
+     auto: sistem verisinden değerlendirilir (ok); diğerleri sahada işaretlenir. ctx: { today } */
+  function adrChecklist(a, info, ctx) {
+    info = info || {}; ctx = ctx || {};
+    if (!a || !a.has) return [];
+    const it = [], add = (id, g, text, o) => it.push(Object.assign({ id, g, text, req: true }, o || {}));
+    const full = a.mode === 'TAM', doc = full || a.mode === 'MUAF';
+    const labels = [...new Set(a.rows.filter(r => !r.lq && !r.eq).flatMap(r => r.labels))].join(', ');
+    if (doc) add('labels', 'isaret', 'Kolilerde UN numarası ve tehlike etiketleri eksiksiz ve okunaklı (5.2)', { detail: [['Etiketler:', labels]] });
+    if (a.rows.some(r => r.lq)) add('lqMark', 'isaret', 'Sınırlı miktar (LQ) kolilerinde LQ işareti var (3.4.7)');
+    if (a.rows.some(r => r.eq)) add('eqMark', 'isaret', 'İstisnai miktar (EQ) kolilerinde EQ işareti var (3.5.4)');
+    if (full) add('orange', 'isaret', 'Araçta önde ve arkada turuncu plaka takılı ve açık (5.3.2)');
+    if (a.lqVehicleMark) add('lqVehicle', 'isaret', 'LQ yükü 8 tonu aşıyor: araçta önde ve arkada LQ işareti (3.4.13)');
+    if (doc) add('data', 'evrak', 'Ürün kartlarında UN numarası ve resmî taşıma adı tam', { auto: true, ok: !a.rows.some(r => !r.lq && !r.eq && (!r.un || !r.psn)) });
+    if (doc) add('doc', 'evrak', 'Taşıma evrakı (5.4.1) hazır: UN no, resmî taşıma adı, sınıf, ambalaj grubu, miktar', { detail: [a.tunnel && ['Tünel kodu:', a.tunnel], a.mode === 'MUAF' && ['1.1.3.6 puanı:', fmt(a.points)]].filter(Boolean) });
+    if (full) add('instructions', 'evrak', 'Yazılı talimatlar (5.4.3) sürücü kabininde, sürücünün okuyabileceği dilde');
+    if (full) {
+      const ok = !!info.driverAdr && !!info.driverAdrExpiry && !(ctx.today && info.driverAdrExpiry < ctx.today);
+      add('driverCert', 'surucu', 'Sürücünün ADR eğitim belgesi var ve geçerli (8.2.1)', { auto: true, ok, why: ok ? '' : !info.driverAdr ? 'Araç bilgilerinde sürücü ADR belgesi işaretli değil.' : !info.driverAdrExpiry ? 'Belgenin geçerlilik tarihi girilmedi.' : 'Belgenin süresi dolmuş.' });
+    } else if (doc) add('awareness', 'surucu', 'Sürücü tehlikeli madde farkındalık eğitimi almış (1.3)');
+    if (info.vehicleAdr) add('vehicleCert', 'arac', 'Aracın ADR uygunluk belgesi geçerli (9.1.3)', { auto: true, ok: !(ctx.today && info.vehicleAdrExpiry && info.vehicleAdrExpiry < ctx.today), why: 'Belgenin süresi dolmuş.' });
+    if (full) add('extinguisher', 'arac', 'Yangın söndürücüler araç ağırlığına uygun, mühürlü ve kontrol tarihi geçerli (8.1.4)');
+    else if (doc) add('extinguisher', 'arac', 'Araçta en az 2 kg kuru tozlu yangın söndürücü var (1.1.3.6.2)');
+    if (full) add('equipment', 'arac', 'Yazılı talimattaki ekipman araçta (8.1.5): takoz, uyarı işaretleri, yelek, el feneri, eldiven, göz koruyucu');
+    add('mix', 'yuk', 'Birlikte yükleme yasağına aykırı yük yok (7.5.2)', { auto: true, ok: !a.mix.some(m => m.level === 'err') });
+    add('secured', 'yuk', 'Tehlikeli madde kolileri hasarsız, sızıntısız ve sabitlenmiş (7.5.1.4, 7.5.7)');
+    if (a.foodSep) add('foodSep', 'yuk', 'Gıda ile ayrım sağlandı: bölme ya da en az 0,8 m mesafe (7.5.4)');
+    return it;
+  }
+  /* ---- Hazırlık ve sevkiyat stoku (staging & dispatch inventory) ----
+     WMS değil: yalnızca sevkiyata ayrılmış lojistik birimlerin depo çıkışındaki durumu. Her birim oluşturulduğu sevkiyata rezervedir. */
+  const STAGE = { REZERVE: 'Rezerve', TOPLANIYOR: 'Toplanıyor', HAZIR: 'Hazırlık alanında', YUKLENDI: 'Araca yüklendi', KARANTINA: 'Karantinada', CIKARILDI: 'Sevkiyattan çıkarıldı' };
+  const unitStage = u => u.removed ? 'CIKARILDI' : u.quarantine ? 'KARANTINA' : u.loaded ? 'YUKLENDI' : (u.scanned || u.zone) ? 'HAZIR' : u.picking ? 'TOPLANIYOR' : 'REZERVE';
+  const ADR_GROUPS = { isaret: 'İşaretleme ve etiket', evrak: 'Taşıma evrakı', surucu: 'Sürücü', arac: 'Araç ve ekipman', yuk: 'Yük ve ayrıştırma' };
+  // Kontrol listesinin durumu. done: { id: { t, by } } (sahada işaretlenenler)
+  function adrReady(items, done) {
+    done = done || {};
+    const missing = items.filter(i => i.req && (i.auto ? !i.ok : !done[i.id]));
+    return { ready: !missing.length, missing, total: items.length, doneCount: items.filter(i => i.auto ? i.ok : done[i.id]).length };
   }
 
   /* ---- Sevkiyat (araç ataması) ek bilgileri ----
@@ -196,9 +458,15 @@
     driverSrc: { SRC4: 'SRC 4 (yurt içi eşya)', SRC3: 'SRC 3 (uluslararası eşya)', SRC5: 'SRC 5 (tehlikeli madde)' },
     priority: { NORMAL: 'Normal', YUKSEK: 'Yüksek', ACIL: 'Acil' },
     loadSide: { ARKA: 'Arkadan (rampa)', YAN: 'Yandan (tenteli)', UST: 'Üstten (vinç)' },
+    unloadSide: { ARKA: 'Arkadan (rampa var)', YAN: 'Yandan (rampa yok, forklift)' },
+    zoneKind: { DEPO: 'Depo', RAMPA: 'Rampa', HAZIRLIK: 'Hazırlık alanı', KARANTINA: 'Karantina alanı' },
+    quarantine: { HASAR: 'Hasarlı', IADE: 'İade', DIGER: 'Diğer' },
     // müşteri temsilcisi işleri: yük tipi, toplama (parsiyel) ya da komple araç
     pkKind: { PALET: 'Palet', VARIL: 'Varil', KOLI: 'Koli', IBC: 'IBC tank', CUVAL: 'Çuval / big bag', DIGER: 'Diğer' },
     pkMode: { PARSIYEL: 'Parsiyel · toplama yapılabilir', KOMPLE: 'Komple araç · başka yük alınmaz' },
+    // mühür tipi (ISO 17712: H = yüksek güvenlik, S = güvenlik, I = gösterge)
+    sealType: { PLASTIK: 'Plastik çekmeli (I)', KABLO: 'Çelik kablo (S)', CIVATA: 'Cıvata · ISO 17712 H', ELEKTRONIK: 'Elektronik (e-mühür)', DIGER: 'Diğer' },
+    weighSource: { manual: 'Elle girildi (kantar fişinden)', integrated: 'Kantar cihazından otomatik' },
     incoterm: { EXW: 'EXW', FCA: 'FCA', FAS: 'FAS', FOB: 'FOB', CFR: 'CFR', CIF: 'CIF', CPT: 'CPT', CIP: 'CIP', DAP: 'DAP', DPU: 'DPU', DDP: 'DDP' }
   };
   const INFO_FIELDS = [
@@ -291,6 +559,7 @@
     { k: 'deliveryAppt', g: 'zaman', l: 'Alıcıda boşaltma randevusu gerekli', t: 'bool' },
     { k: 'exactTime', g: 'zaman', l: 'Kesin teslim saati', t: 'time', field: true },
     { k: 'serviceMin', g: 'zaman', l: 'Boşaltma süresi (dk)', t: 'num', field: true },
+    { k: 'unloadSide', g: 'ozel', l: 'Alıcıda boşaltma şekli', t: 'sel', field: true },
 
     { k: 'palletType', g: 'ozel', l: 'Palet tipi', t: 'sel', field: true },
     { k: 'maxPalletHeight', g: 'ozel', l: 'Azami palet yüksekliği (cm)', t: 'num', field: true },
@@ -329,12 +598,18 @@
     packingGroup: { I: 'I · Yüksek tehlike', II: 'II · Orta tehlike', III: 'III · Düşük tehlike' },
     tunnelCode: { B: 'B', 'B/D': 'B/D', 'B/E': 'B/E', C: 'C', 'C/D': 'C/D', 'C/E': 'C/E', D: 'D', 'D/E': 'D/E', E: 'E', '-': '— (kısıtlama yok)' },
     rotation: { FIFO: 'FIFO · ilk giren ilk çıkar', FEFO: 'FEFO · son kullanma tarihi yakın olan önce', LIFO: 'LIFO · son giren ilk çıkar' },
-    storageClass: { ORTAM: 'Ortam (15–25 °C)', SERIN: 'Serin (8–15 °C)', SOGUK: 'Soğuk zincir (2–8 °C)', DONUK: 'Donuk (−18 °C ve altı)' }
+    storageClass: { ORTAM: 'Ortam (15–25 °C)', SERIN: 'Serin (8–15 °C)', SOGUK: 'Soğuk zincir (2–8 °C)', DONUK: 'Donuk (−18 °C ve altı)' },
+    packType: { PALET: 'Palet', KOLI: 'Koli', VARIL: 'Varil', IBC: 'IBC tank', CUVAL: 'Çuval / big bag', KASA: 'Kasa / sandık', RULO: 'Rulo / bobin', ADET: 'Tekil ürün', DIGER: 'Diğer' },
+    adrCategory: { '0': '0 · Her miktarda tam ADR', '1': '1 · Puan çarpanı 50 (en çok 20 kg/L)', '2': '2 · Puan çarpanı 3 (en çok 333 kg/L)', '3': '3 · Puan çarpanı 1 (en çok 1000 kg/L)', '4': '4 · Sınırsız (puan 0)' },
+    adrCompat: { A: 'A', B: 'B', C: 'C', D: 'D', E: 'E', F: 'F', G: 'G', H: 'H', J: 'J', K: 'K', L: 'L', N: 'N', S: 'S' },
+    fragility: { YOK: 'Kırılgan değil', DUSUK: 'Az hassas (üstüne hafif yük)', ORTA: 'Kırılgan (üstüne yük konmaz)', YUKSEK: 'Çok kırılgan (tek başına, en üstte)' }
   });
+  const FRAGILE_LEVELS = ['ORTA', 'YUKSEK'];
   const isADR = i => !!i.adr;
   const PRODUCT_FIELDS = [
     { k: 'sku', g: 'kimlik', l: 'Stok kodu', ph: 'DTJ-001', max: 64 },
     { k: 'name', g: 'kimlik', l: 'Ürün adı', max: 120, req: true },
+    { k: 'description', g: 'kimlik', l: 'Açıklama', t: 'area', max: 300 },
     { k: 'gtin', g: 'kimlik', l: 'Ürün barkodu (GTIN / EAN-13)', ph: '8690000000000', max: 14 },
     { k: 'gtinCase', g: 'kimlik', l: 'Koli barkodu (GTIN-14 / ITF-14)', max: 14 },
     { k: 'category', g: 'kimlik', l: 'Kategori / ürün grubu', max: 60 },
@@ -352,11 +627,15 @@
     { k: 'casesPerLayer', g: 'olcu', l: 'Bir kattaki koli (Ti)', t: 'num' },
     { k: 'layersPerPallet', g: 'olcu', l: 'Palet kat sayısı (Hi)', t: 'num' },
     { k: 'palletType', g: 'olcu', l: 'Palet tipi', t: 'sel' },
+    { k: 'packType', g: 'olcu', l: 'Ambalaj / taşıma birimi tipi', t: 'sel' },
 
     { k: 'stack', g: 'istif', l: 'İstiflenebilir (üstüne yük konabilir)', t: 'bool', def: true },
     { k: 'maxLayers', g: 'istif', l: 'Azami istif katı', t: 'num', when: i => i.stack },
     { k: 'maxTopKg', g: 'istif', l: 'Üstüne binebilecek azami yük (kg)', t: 'num', when: i => i.stack },
-    { k: 'fragile', g: 'istif', l: 'Kırılgan', t: 'bool' },
+    { k: 'maxStackCm', g: 'istif', l: 'Azami istif yüksekliği (cm)', t: 'num', when: i => i.stack },
+    { k: 'fragility', g: 'istif', l: 'Kırılganlık seviyesi', t: 'sel' },
+    // eski kayıtlar ve dosyalar için: kırılganlık seviyesinden türetilir, formda gösterilmez
+    { k: 'fragile', g: 'istif', l: 'Kırılgan', t: 'bool', hide: true },
     { k: 'thisSideUp', g: 'istif', l: 'Bu taraf yukarı (devrilmez)', t: 'bool' },
 
     { k: 'adr', g: 'adr', l: 'ADR sınıfı (tehlikeli değilse boş)', t: 'sel' },
@@ -364,7 +643,12 @@
     { k: 'properName', g: 'adr', l: 'Resmî taşıma adı', ph: 'BOYA', max: 120, when: isADR },
     { k: 'packingGroup', g: 'adr', l: 'Ambalaj grubu', t: 'sel', when: isADR },
     { k: 'tunnelCode', g: 'adr', l: 'Tünel kodu', t: 'sel', when: isADR },
+    { k: 'secondaryHazard', g: 'adr', l: 'Ek tehlike etiketleri (ör. 6.1, 8)', ph: '6.1', max: 20, when: isADR },
+    { k: 'adrCompat', g: 'adr', l: 'Uyumluluk grubu (sınıf 1)', t: 'sel', when: i => i.adr === '1' },
+    { k: 'adrCategory', g: 'adr', l: 'Taşıma kategorisi (1.1.3.6)', t: 'sel', when: isADR },
+    { k: 'adrQty', g: 'adr', l: 'Birim başına tehlikeli madde miktarı (kg veya L)', t: 'num', when: isADR },
     { k: 'adrLQ', g: 'adr', l: 'Sınırlı miktar (LQ) ambalajı', t: 'bool', when: isADR },
+    { k: 'adrEQ', g: 'adr', l: 'İstisnai miktar (EQ) ambalajı', t: 'bool', when: isADR },
 
     { k: 'storageClass', g: 'saklama', l: 'Saklama sınıfı', t: 'sel' },
     { k: 'tempMin', g: 'saklama', l: 'En düşük sıcaklık (°C)', t: 'num' },
@@ -566,9 +850,44 @@
     if (o.hsCode) o.hsCode = digits(o.hsCode); if (o.unNo) o.unNo = digits(o.unNo);
     if (o.origin) o.origin = o.origin.toUpperCase().replace(/[^A-Z]/g, '');
     if (o.name) o.name = String(src.name).trim().slice(0, 120); // ad büyük harfe çevrilmez
+    if (o.description) o.description = String(src.description).trim().slice(0, 300);
+    // kırılganlık: seviye esas; yalnızca eski "kırılgan" işareti geldiyse seviye ondan türetilir
+    if (o.fragility) o.fragile = FRAGILE_LEVELS.includes(o.fragility);
+    else if (Object.prototype.hasOwnProperty.call(src, 'fragile')) o.fragility = o.fragile ? 'YUKSEK' : 'YOK';
     for (const f of PRODUCT_FIELDS) if (f.when && !f.when(o)) delete o[f.k];
     return o;
   }
+  // Hacim (m³): ölçülerden hesaplanır, kartta saklanır (dış sistemle karşılaştırma ve evrak için)
+  const volumeM3 = p => p && p.l > 0 && p.w > 0 && p.h > 0 ? Math.round(p.l * p.w * p.h / 1e3) / 1e3 : null;
+  /* Birim dönüşüm tablosu: bir birimde kaç tekil ürün (adet) var.
+     ADET 1 · KOLI = koli içi adet · KAT = Ti × koli içi · PALET = Ti × Hi × koli içi. Bilinmeyen basamak yazılmaz. */
+  function unitConv(p) {
+    const t = { ADET: 1 }, upc = p.unitsPerCase || (p.casesPerLayer ? 1 : null);
+    if (p.unitsPerCase) t.KOLI = p.unitsPerCase;
+    if (upc && p.casesPerLayer) t.KAT = upc * p.casesPerLayer;
+    if (upc && p.casesPerLayer && p.layersPerPallet) t.PALET = upc * p.casesPerLayer * p.layersPerPallet;
+    return t;
+  }
+  // qty miktarındaki "from" biriminin "to" birimindeki karşılığı (tanımsızsa null)
+  const convertQty = (p, qty, from, to) => { const t = unitConv(p); return t[from] && t[to] ? qty * t[from] / t[to] : null; };
+  // Bir lojistik birimin (taşınan ürün kartının) içindeki tekil ürün adedi
+  const unitContent = p => { const t = unitConv(p); return p.packType && t[p.packType] ? t[p.packType] : (t.PALET || t.KOLI || 1); };
+  /* Dış sistemler (ERP/WMS) için ürün ana verisi alan adları ↔ YOYO iç alanları */
+  const PRODUCT_API = { sku: 'sku', gtin: 'gtin', gtin_case: 'gtinCase', name: 'name', description: 'description', length_cm: 'l', width_cm: 'w', height_cm: 'h',
+    gross_weight_kg: 'kg', net_weight_kg: 'netKg', volume_m3: 'volumeM3', packaging_type: 'packType', pallet_type: 'palletType', base_uom: 'uom',
+    units_per_case: 'unitsPerCase', cases_per_layer: 'casesPerLayer', layers_per_pallet: 'layersPerPallet', is_stackable: 'stack', max_stack_layers: 'maxLayers',
+    max_stack_height: 'maxStackCm', max_top_load_kg: 'maxTopKg', fragility_level: 'fragility', this_side_up: 'thisSideUp', min_temp_c: 'tempMin', max_temp_c: 'tempMax',
+    lot_tracking_enabled: 'lotControl', serial_tracking_enabled: 'serialControl', expiry_tracking_enabled: 'expiryControl', rotation_rule: 'rotation',
+    shelf_life_days: 'shelfLifeDays', min_shelf_life_out_days: 'minShelfLifeOut', adr_class: 'adr', un_number: 'unNo', is_food: 'food', is_inactive: 'inactive',
+    proper_shipping_name: 'properName', secondary_hazard: 'secondaryHazard', packing_group: 'packingGroup', tunnel_code: 'tunnelCode', transport_category: 'adrCategory',
+    compatibility_group: 'adrCompat', adr_quantity: 'adrQty' };
+  // limited_excepted_quantity: 'LQ' | 'EQ' | '' ↔ adrLQ / adrEQ
+  // snake_case gövde → iç alanlar (bilinmeyen anahtarlar olduğu gibi kalır; iç adla gelenler de kabul edilir)
+  const productFromApi = src => { const o = {}; for (const [k, v] of Object.entries(src || {})) o[PRODUCT_API[k] || k] = v; delete o.volumeM3;
+    if ('limited_excepted_quantity' in o) { const q = norm(o.limited_excepted_quantity); o.adrLQ = q === 'LQ'; o.adrEQ = q === 'EQ'; delete o.limited_excepted_quantity; }
+    return o; };
+  const productToApi = p => { const o = { id: p.id }; for (const [k, i] of Object.entries(PRODUCT_API)) if (p[i] !== undefined) o[k] = p[i]; o.volume_m3 = volumeM3(p); o.unit_conversions = unitConv(p);
+    if (p.adr) o.limited_excepted_quantity = p.adrLQ ? 'LQ' : p.adrEQ ? 'EQ' : ''; return o; };
   const gtinOk = c => /^(\d{8}|\d{12,14})$/.test(c) && gs1Check(c.slice(0, -1)) === +c.slice(-1);
   const isInt = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
   /* Ürün kuralları. others: diğer ürünler (tekrar kontrolü) */
@@ -588,6 +907,9 @@
       ['maxLayers', 'Azami istif katı', 1, 10], ['shelfLifeDays', 'Toplam raf ömrü', 1, 36500], ['minShelfLifeOut', 'Sevkte asgari raf ömrü', 1, 36500]])
       if (p[k] != null && !isInt(p[k], a, b)) e.push(`${l} ${a}–${b} arası tam sayı olmalı.`);
     if (p.maxTopKg != null && !(p.maxTopKg >= 0 && p.maxTopKg <= 30000)) e.push('Üstüne binebilecek yük 0–30.000 kg arası olmalı.');
+    if (p.maxStackCm != null && !(p.maxStackCm >= 10 && p.maxStackCm <= 400)) e.push('Azami istif yüksekliği 10–400 cm arası olmalı.');
+    else if (p.maxStackCm != null && p.h > 0 && p.maxStackCm < p.h) e.push('Azami istif yüksekliği ürünün kendi yüksekliğinden küçük olamaz.');
+    if (p.serialControl && p.packType === 'PALET' && !p.lotControl) w.push('Seri takipli üründe lot takibi de açılması önerilir.');
     if (p.stack && p.maxLayers === 1) w.push('Azami istif katı 1: ürün fiilen istiflenmez.');
     if (p.fragile && p.stack) w.push('Kırılgan ürün: planda en üst kata konur, üzerine yük gelmez.');
     if (p.tempMin != null || p.tempMax != null) {
@@ -602,6 +924,14 @@
       if (!p.unNo) w.push('ADR\'li üründe UN numarası girilmedi (taşıma evrakında zorunludur).');
       if (!p.packingGroup && !/^(1|2\.\d|6\.2|7)$/.test(p.adr)) w.push('ADR\'li üründe ambalaj grubu seçilmedi.');
       if (p.food) w.push('Ürün hem gıda hem tehlikeli madde olarak işaretli.');
+      if (!p.properName) w.push('ADR\'li üründe resmî taşıma adı girilmedi (taşıma evrakında zorunludur).');
+      if (p.adrLQ && p.adrEQ) e.push('Ambalaj aynı anda hem sınırlı miktar (LQ) hem istisnai miktar (EQ) olamaz.');
+      const sh = String(p.secondaryHazard || '').split(/[\s,;\/+]+/).filter(Boolean);
+      if (sh.some(x => !SEL.adr[x])) e.push('Ek tehlike etiketi geçerli bir ADR sınıfı olmalı (ör. 6.1, 8).');
+      else if (sh.includes(String(p.adr))) e.push('Ek tehlike etiketi ana sınıfla aynı olamaz.');
+      if (p.adrCategory == null && !p.adrLQ && !p.adrEQ) w.push('Taşıma kategorisi seçilmedi; 1.1.3.6 puanı ambalaj grubundan tahmin edilir.');
+      if (p.adr === '1' && !p.adrCompat) w.push('Patlayıcı (sınıf 1) üründe uyumluluk grubunu seçin.');
+      if (p.adrQty != null && !(p.adrQty > 0 && p.adrQty <= 30000)) e.push('Tehlikeli madde miktarı 0–30.000 kg/L arası olmalı.');
     }
     if (p.hsCode && !/^\d{6,12}$/.test(p.hsCode)) e.push('GTİP / HS kodu 6–12 hane olmalı.');
     if (p.origin && p.origin.length !== 2) e.push('Menşe ülke kodu 2 harf olmalı (ör. TR).');
@@ -613,6 +943,35 @@
     if (p.casesPerLayer && p.layersPerPallet && p.unitsPerCase) { /* bilgi amaçlı: palet adedi = Ti × Hi × koli içi */ }
     return { errors: e, warnings: w };
   }
+  /* ---- Kantar ----
+     Beklenen net = araçtaki birimlerin brüt ağırlıkları toplamı. Gerçekleşen net = kantar brüt − dara
+     (dara: kantarda tartıldıysa o, yoksa araç kartındaki). Sapma, net yük üzerinden yüzde olarak hesaplanır. */
+  function weighCalc(s, products, inp, tolPct) {
+    const P = id => products.find(p => p.id === id) || { kg: 0 };
+    const cargo = live(s).reduce((a, u) => a + (+P(u.pid).kg || 0), 0);
+    const gross = +(inp.gross ?? inp.kg) || 0, tm = +inp.tare > 0 ? +inp.tare : null, tare = tm != null ? tm : +s.tare || 0;
+    const net = gross - tare, diffKg = net - cargo, diffPct = cargo ? diffKg / cargo : 0;
+    const tol = (tolPct == null ? TOL * 100 : +tolPct) / 100, vt = VT[s.vtype] || {};
+    // aks: yükleme planındaki ağırlık merkezi korunarak gerçekleşen net yükle yeniden hesaplanır (tahmin)
+    const pa = s.plan && s.plan.stats && s.plan.stats.axle, axles = pa && net > 0 ? axleLoads(s.vtype, net, pa.xc * net) : null;
+    const measured = Array.isArray(inp.axles) ? inp.axles.map(Number).filter(x => x > 0) : [];
+    const lim = (AXLE[s.vtype] || {}).max || [], axOver = measured.length ? measured.map((kg, i) => lim[i] && kg > lim[i] ? i : -1).filter(i => i >= 0) : (axles ? axles.over.map(x => axles.axles.indexOf(x)) : []);
+    return { gross, tare, tareSource: tm != null ? 'TARTIM' : 'KART', net, expectedNet: cargo, expectedGross: tare + cargo, diffKg, diffPct, tolPct: tol * 100,
+      overTol: Math.abs(diffPct) > tol, maxGross: vt.maxGross || null, overGross: !!vt.maxGross && gross > vt.maxGross, maxPayload: vt.max || null, overPayload: !!vt.max && net > vt.max,
+      axles: axles ? axles.axles.map(x => ({ name: x.name, kg: Math.round(x.kg), max: x.max })) : null, axlesMeasured: measured.length ? measured : null, axleOver: axOver };
+  }
+  /* ---- Mühür ---- */
+  const SEAL_EVENT = { ATANDI: 'Atandı (ofis)', TAKILDI: 'Takıldı ve doğrulandı', DOGRULANDI: 'Teslimde sağlam ve numara doğru', ACILDI: 'Teslim için açıldı',
+    KIRIK: 'Kırık / hasarlı bulundu', UYUSMAZ: 'Numara uyuşmuyor', DEGISTI: 'Değiştirildi', IPTAL: 'Kullanılmadı / iptal' };
+  // sealState: ATANDI (henüz takılmadı) · TAKILI (sağlam, araç kapalı) · ACIK (teslim için açıldı) · KIRIK (sorunlu)
+  const sealNo = s => s.seal;
+  const sealClosed = s => s.sealState === 'TAKILI';
+  /* ---- Görev ayrılığı: saha işleminin ofis onayı ---- */
+  const APPROVAL = { GERI_OKUTMA: 'Yanlış okutmayı geri alma', PLAN_DISI: 'Yükleme planı dışına çıkma', YUKLEME_IPTAL: 'Yükleme iptali',
+    FAZLA_YUK: 'Fazla yük bildirimi', EKSIK_YUK: 'Eksik / hasarlı yük', KANTAR_SAPMA: 'Kantar sapması / aşırı yük', MUHUR_DEGISIM: 'Mühür değişimi' };
+  const APPROVAL_STATUS = { BEKLIYOR: 'Onay bekliyor', ONAYLANDI: 'Onaylandı', REDDEDILDI: 'Reddedildi', GERI_CEKILDI: 'Geri çekildi', GECERSIZ: 'Geçersiz (durum değişti)' };
+  const pendingApprovals = (approvals, shipId, kind) => (approvals || []).filter(a => a.status === 'BEKLIYOR' && (!shipId || a.shipId === shipId) && (!kind || a.kind === kind));
+
   // Paletteki toplam adet (Ti × Hi × koli içi)
   const palletQty = p => p.casesPerLayer && p.layersPerPallet ? p.casesPerLayer * p.layersPerPallet * (p.unitsPerCase || 1) : null;
 
@@ -814,11 +1173,225 @@
     return { ok: !why.length, why, notes, addKm: withP.km - base.km, eta: leg ? leg.arr : null, stopNo: i + 1, route: withP };
   }
   function suggestPickup(p, shipments, products, pickups, settings) {
-    return shipments.filter(s => s.status !== 'BOS').map(s => Object.assign({ s }, pickupFit(p, s, products, pickups, settings)))
+    return shipments.filter(s => !isClosed(s) && s.status !== 'PLANLANDI').map(s => Object.assign({ s }, pickupFit(p, s, products, pickups, settings)))
       .sort((a, b) => (b.ok - a.ok) || ((a.addKm || 0) + (a.notes.length ? 3 : 0)) - ((b.addKm || 0) + (b.notes.length ? 3 : 0)));
   }
 
+  /* ---- Faz 3: sevkiyat durum makinesi ----
+     İç durum kodları korunur (eski kayıtlar ve istemci bunlara bağlı); her kod standart yaşam döngüsündeki bir evreye eşlenir:
+     Planlandı → Araç Atandı → Yükleme Başladı → Yüklendi → Sevke Hazır → Yola Çıktı → Teslimatta → Teslim Edildi.
+     HAZIR (yükler doğrulandı) "Araç Atandı", TARTILDI (mühür bekliyor) "Yüklendi" evresinin alt adımıdır.
+     İstisna sonuçları: Kısmi Teslimat, Teslim Edilemedi, İade, İptal. Geçişler TRANSITIONS tablosu dışında yapılamaz. */
+  const LIFECYCLE = ['PLANLANDI', 'ATANDI', 'YUKLENIYOR', 'YUKLENDI', 'SEVK', 'YOLDA', 'TESLIMATTA', 'TESLIM'];
+  const EXCEPTION = ['KISMI', 'TESLIM_EDILEMEDI', 'IADE', 'IPTAL'];
+  const PHASE = { PLANLANDI: 'PLANLANDI', ATANDI: 'ATANDI', HAZIR: 'ATANDI', YUKLENIYOR: 'YUKLENIYOR', YUKLENDI: 'YUKLENDI', TARTILDI: 'YUKLENDI', SEVK: 'SEVK', YOLDA: 'YOLDA',
+    TESLIMATTA: 'TESLIMATTA', TESLIM: 'TESLIM', KISMI: 'KISMI', TESLIM_EDILEMEDI: 'TESLIM_EDILEMEDI', IADE: 'IADE', IPTAL: 'IPTAL', BOS: 'BOS' };
+  const PHASE_NAME = { PLANLANDI: 'Planlandı', ATANDI: 'Araç Atandı', YUKLENIYOR: 'Yükleme Başladı', YUKLENDI: 'Yüklendi', SEVK: 'Sevke Hazır', YOLDA: 'Yola Çıktı',
+    TESLIMATTA: 'Teslimatta', TESLIM: 'Teslim Edildi', KISMI: 'Kısmi Teslimat', TESLIM_EDILEMEDI: 'Teslim Edilemedi', IADE: 'İade', IPTAL: 'İptal', BOS: 'Boşaltıldı · Beklemede' };
+  const TRANSITIONS = {
+    PLANLANDI: ['ATANDI', 'IPTAL'],
+    ATANDI: ['HAZIR', 'IPTAL'],
+    HAZIR: ['ATANDI', 'YUKLENIYOR', 'IPTAL'],
+    YUKLENIYOR: ['YUKLENDI', 'HAZIR'],
+    YUKLENDI: ['TARTILDI'],
+    TARTILDI: ['SEVK'],
+    SEVK: ['YOLDA', 'BOS'],
+    YOLDA: ['TESLIMATTA', 'BOS'],
+    TESLIMATTA: ['TESLIM', 'KISMI', 'TESLIM_EDILEMEDI', 'BOS'],
+    KISMI: ['IADE'],
+    TESLIM_EDILEMEDI: ['IADE'],
+    TESLIM: [], IADE: [], IPTAL: [], BOS: []
+  };
+  const canTransition = (from, to) => !!(TRANSITIONS[from] && TRANSITIONS[from].includes(to));
+  const phaseOf = s => PHASE[typeof s === 'string' ? s : s.status] || null;
+  const CLOSED = ['TESLIM', 'KISMI', 'TESLIM_EDILEMEDI', 'IADE', 'IPTAL', 'BOS'];
+  const isClosed = s => CLOSED.includes(typeof s === 'string' ? s : s.status);
+  const onRoad = s => ['YOLDA', 'TESLIMATTA'].includes(typeof s === 'string' ? s : s.status) || (typeof s !== 'string' && s.status === 'SEVK');
+
+  /* ---- Faz 3: satır ve SSCC bazlı teslim kanıtı (POD) ----
+     Sipariş satırı başına: teslim edilen (sağlam), hasarlı teslim, eksik, reddedilen ve fazla adet. Kısmi teslimat hiçbir zaman
+     "Teslim Edildi" sayılmaz. Birim (SSCC) sonucu girilirse satır adetleri birimlerden hesaplanır. */
+  const POD_OUTCOME = { TESLIM: 'Teslim Edildi', KISMI: 'Kısmi Teslimat', TESLIM_EDILEMEDI: 'Teslim Edilemedi' };
+  const UNIT_POD = { TESLIM: 'Teslim edildi', HASARLI: 'Hasarlı teslim', EKSIK: 'Eksik (araçta yok)', RED: 'Reddedildi' };
+  const POD_REASON = { MUSTERI_YOK: 'Alıcı adreste yok', KAPALI: 'İşyeri kapalı', ADRES: 'Adres bulunamadı / erişilemedi', RED_HASAR: 'Hasar nedeniyle red',
+    RED_SIPARIS: 'Sipariş edilmedi / yanlış ürün', RED_GEC: 'Geç teslimat nedeniyle red', RED_KALITE: 'Kalite / SKT uygunsuz', EVRAK: 'Evrak uyuşmazlığı',
+    EKSIK_YUKLEME: 'Araçta eksik çıktı', ARAC: 'Araç arızası / kaza', DIGER: 'Diğer (açıklama zorunlu)' };
+  // tekrar denenebilecek sebepler → yeniden teslimat; diğerleri → depoya iade
+  const POD_REDELIVER = ['MUSTERI_YOK', 'KAPALI', 'ADRES', 'ARAC', 'EKSIK_YUKLEME'];
+  const E_APPROVAL = { SMS: 'SMS doğrulama kodu', EPOSTA: 'E-posta onayı', PORTAL: 'Müşteri portalı / EDI onayı' };
+  const FOLLOW = { YENIDEN_TESLIM: 'Yeniden teslimat', IADE: 'Depoya iade', HASAR: 'Hasar tutanağı' };
+  const nInt = v => { const n = Number(v); return Number.isInteger(n) && n >= 0 ? n : NaN; };
+
+  /* POD girdisini doğrular ve sonucu hesaplar.
+     order: sipariş (lines), units: siparişin araçtaki (çıkarılmamış) birimleri,
+     x: { fail, lines:[{line, delivered, damaged, short, refused, over, damagePhotos}], units:[{code, result}], receiverName, receiverTitle,
+          signature (var/yok), eApproval {method, ref}, reasonCode, note, gps {lat,lng,acc} } */
+  function podEvaluate(order, units, x) {
+    x = x || {};
+    const errors = [], warnings = [], byLine = new Map();
+    (order.lines || []).forEach((l, i) => byLine.set(i, units.filter(u => u.line === i)));
+    const lines = [], unitRes = {};
+    const reason = x.reasonCode && POD_REASON[x.reasonCode] ? x.reasonCode : null;
+    if (x.reasonCode && !reason) errors.push('Sebep kodu geçersiz.');
+    if (x.fail) {
+      if (!reason) errors.push('Teslim edilemedi: sebep kodunu seçin.');
+      byLine.forEach((us, i) => { lines.push({ line: i, pid: order.lines[i].pid, ordered: +order.lines[i].qty, loaded: us.length, delivered: 0, damaged: 0, short: 0, refused: us.length, over: 0 }); us.forEach(u => { unitRes[u.code] = 'RED'; }); });
+    } else if (Array.isArray(x.units) && x.units.length) {
+      const known = new Map(units.map(u => [u.code, u]));
+      for (const r of x.units) {
+        const u = known.get(r && r.code) || units.find(z => z.sscc && z.sscc === (r && r.code));
+        if (!u) { errors.push(`${r && r.code} bu siparişin araçtaki birimi değil.`); continue; }
+        if (!UNIT_POD[r.result]) { errors.push(`${u.code}: birim sonucu geçersiz.`); continue; }
+        if (unitRes[u.code]) { errors.push(`${u.code} iki kez girildi.`); continue; }
+        unitRes[u.code] = r.result;
+      }
+      const missing = units.filter(u => !unitRes[u.code]);
+      if (missing.length) errors.push(`${missing.length} birimin sonucu girilmedi: ${missing.slice(0, 5).map(u => u.sscc || u.code).join(', ')}${missing.length > 5 ? '…' : ''}`);
+      byLine.forEach((us, i) => {
+        const c = k => us.filter(u => unitRes[u.code] === k).length;
+        const ov = (Array.isArray(x.lines) ? x.lines.find(l => +l.line === i) : null) || {};
+        lines.push({ line: i, pid: order.lines[i].pid, ordered: +order.lines[i].qty, loaded: us.length, delivered: c('TESLIM'), damaged: c('HASARLI'), short: c('EKSIK'), refused: c('RED'), over: nInt(ov.over || 0), damagePhotos: +ov.damagePhotos || 0 });
+      });
+    } else {
+      const inp = Array.isArray(x.lines) ? x.lines : [];
+      byLine.forEach((us, i) => {
+        const r = inp.find(l => +l.line === i);
+        if (!r) { errors.push(`${i + 1}. satır için teslim adedi girilmedi.`); return; }
+        const q = { delivered: nInt(r.delivered || 0), damaged: nInt(r.damaged || 0), short: nInt(r.short || 0), refused: nInt(r.refused || 0), over: nInt(r.over || 0) };
+        if (Object.values(q).some(Number.isNaN)) { errors.push(`${i + 1}. satır: adetler 0 ya da pozitif tam sayı olmalı.`); return; }
+        if (q.delivered + q.damaged + q.short + q.refused !== us.length) { errors.push(`${i + 1}. satır: teslim + hasarlı + eksik + red toplamı araçtaki ${us.length} birime eşit olmalı.`); return; }
+        lines.push(Object.assign({ line: i, pid: order.lines[i].pid, ordered: +order.lines[i].qty, loaded: us.length, damagePhotos: +r.damagePhotos || 0 }, q));
+        // birim sonuçları satır sırasıyla dağıtılır (SSCC okutulmadıysa)
+        let k = 0; [['TESLIM', q.delivered], ['HASARLI', q.damaged], ['EKSIK', q.short], ['RED', q.refused]].forEach(([res, n]) => { for (let j = 0; j < n; j++) unitRes[us[k++].code] = res; });
+      });
+    }
+    const T = lines.reduce((a, l) => { ['ordered', 'loaded', 'delivered', 'damaged', 'short', 'refused', 'over'].forEach(k => { a[k] += l[k] || 0; }); return a; }, { ordered: 0, loaded: 0, delivered: 0, damaged: 0, short: 0, refused: 0, over: 0 });
+    // sipariş edilip araca hiç yüklenmeyen adet de eksik sayılır
+    T.notLoaded = Math.max(0, T.ordered - T.loaded);
+    const got = T.delivered + T.damaged;
+    const outcome = got === 0 ? 'TESLIM_EDILEMEDI' : (T.delivered === T.ordered && !T.damaged && !T.short && !T.refused && !T.over && !T.notLoaded) ? 'TESLIM' : 'KISMI';
+    if (got > 0) {
+      if (!String(x.receiverName || '').trim()) errors.push('Teslim alan kişinin adını yazın.');
+      if (!x.signature && !(x.eApproval && E_APPROVAL[x.eApproval.method] && String(x.eApproval.ref || '').trim())) errors.push('Alıcının imzasını alın ya da e-onay referansını girin.');
+    }
+    if ((T.refused || T.short) && !reason) errors.push('Red / eksik için sebep kodunu seçin.');
+    if (reason === 'DIGER' && !String(x.note || '').trim()) errors.push('“Diğer” sebebi için açıklama yazın.');
+    lines.forEach(l => { if (l.damaged && !l.damagePhotos) errors.push(`${l.line + 1}. satır: hasarlı ${l.damaged} birim için hasar fotoğrafı ekleyin.`); });
+    if (!x.gps || !Number.isFinite(+x.gps.lat) || !Number.isFinite(+x.gps.lng)) warnings.push('Konum alınamadı: teslim kaydı GPS koordinatı olmadan tutulacak.');
+    // otomatik takip talepleri: tekrar denenebilecek sebep → yeniden teslimat; red → depoya iade; hasar → tutanak
+    const follow = [], lineOf = new Map(units.map(u => [u.code, u.line]));
+    // talebin satır kırılımı (yeniden planlamada adetler buradan alınır); extra: araca hiç yüklenmeyen adetler
+    const linesOf = (codes, extra) => {
+      const m = new Map(); codes.forEach(c => { const i = lineOf.get(c); m.set(i, (m.get(i) || 0) + 1); });
+      if (extra) lines.forEach(l => { const n = l.ordered - l.loaded; if (n > 0) m.set(l.line, (m.get(l.line) || 0) + n); });
+      return [...m].sort((a, b) => a[0] - b[0]).map(([line, qty]) => ({ line, pid: order.lines[line].pid, qty }));
+    };
+    const back = Object.keys(unitRes).filter(c => unitRes[c] === 'RED');
+    const short = Object.keys(unitRes).filter(c => unitRes[c] === 'EKSIK');
+    const dmg = Object.keys(unitRes).filter(c => unitRes[c] === 'HASARLI');
+    if (back.length) follow.push({ type: reason && POD_REDELIVER.includes(reason) ? 'YENIDEN_TESLIM' : 'IADE', units: back, qty: back.length, lines: linesOf(back) });
+    if (short.length || T.notLoaded) follow.push({ type: 'YENIDEN_TESLIM', units: short, qty: short.length + T.notLoaded, short: true, lines: linesOf(short, true) });
+    if (T.damaged) follow.push({ type: 'HASAR', units: dmg, qty: T.damaged, lines: linesOf(dmg) });
+    return { errors, warnings, lines, units: unitRes, totals: T, outcome, reason, follow };
+  }
+  // Seferin sonucu: tüm siparişler kapandıysa TESLIM / KISMI / TESLIM_EDILEMEDI; açık sipariş varsa null
+  function tripOutcome(orders) {
+    if (!orders.length || orders.some(o => !o.pod)) return null;
+    const out = orders.map(o => o.pod.outcome);
+    return out.every(x => x === 'TESLIM') ? 'TESLIM' : out.every(x => x === 'TESLIM_EDILEMEDI') ? 'TESLIM_EDILEMEDI' : 'KISMI';
+  }
+
+  /* ---- Faz 3: KPI ---- */
+  const TZ = 'Europe/Istanbul';
+  const trParts = t => { const p = {}; new Intl.DateTimeFormat('en-GB', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t)).forEach(x => { p[x.type] = x.value; }); return p; };
+  const trDate = t => { const p = trParts(t); return `${p.year}-${p.month}-${p.day}`; };
+  const trMin = t => { const p = trParts(t); return +p.hour * 60 + +p.minute; };
+  const SHIFTS_DEF = [{ id: 'S1', name: 'Sabah', start: '06:00', end: '14:00' }, { id: 'S2', name: 'Akşam', start: '14:00', end: '22:00' }, { id: 'S3', name: 'Gece', start: '22:00', end: '06:00' }];
+  function shiftOf(t, shifts) {
+    if (!t) return null;
+    const m = trMin(t);
+    const f = (shifts || SHIFTS_DEF).find(s => { const a = hm(s.start), b = hm(s.end); return a <= b ? m >= a && m < b : m >= a || m < b; });
+    return f ? f.id : null;
+  }
+  // Planlanan teslim penceresine göre zamanında mı? Pencere / tarih yoksa ölçülmez (null). Kesin saatte 15 dk tolerans.
+  function onTimeOf(o, t, refT) {
+    if (!t) return null;
+    const dueMin = o.exactTime ? hm(o.exactTime) + 15 : o.windowEnd ? hm(o.windowEnd) : o.deliveryDate ? 1440 : null;
+    if (dueMin == null) return null;
+    const dueDate = o.deliveryDate || trDate(refT || t), d = trDate(t);
+    return d < dueDate ? true : d > dueDate ? false : trMin(t) <= dueMin;
+  }
+  const mins = (a, b) => a && b && b >= a ? (b - a) / 60000 : null;
+  const avgOf = a => { const v = a.filter(x => x != null && Number.isFinite(x)); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+  const rate = (n, d) => d ? n / d : null;
+  // Sevkiyat başına KPI satırı (ham veriler + kırılım anahtarları)
+  function kpiRow(s, products, o2) {
+    o2 = o2 || {};
+    const P = id => (products || []).find(p => p.id === id) || {};
+    const L = s.units.filter(u => !u.removed), plan = s.plan;
+    const groups = [...new Set(L.map(u => P(u.pid).category || '—'))];
+    const loaded = !!s.times.loadDone;
+    const misScan = L.some(u => (u.misScans || []).length || (u.unscans || []).length || u.issue) || s.units.some(u => u.removed);
+    const reload = (s.photosVoid || []).length > 0 || (s.statusHistory || []).some(h => h.from === 'YUKLENIYOR' && h.to === 'HAZIR');
+    const tol = (o2.tolPct || TOL * 100) / 100;
+    const wd = s.weigh && Number.isFinite(s.weigh.diffPct) ? Math.abs(s.weigh.diffPct) > tol : s.weigh && Number.isFinite(s.weigh.diff) ? Math.abs(s.weigh.diff) > tol : null;
+    const sealed = !!(s.sealCheck || s.times.sealed);
+    const sealNc = !!s.sealIncident || (s.sealEvents || []).some(e => e.event === 'KIRIK' || e.event === 'UYUSMAZ');
+    const ords = s.orders.filter(o => o.pod).map(o => {
+      const T = o.pod.totals || {};
+      return { no: o.no, customer: o.customer, outcome: o.pod.outcome, onTime: o.pod.outcome === 'TESLIM_EDILEMEDI' ? false : onTimeOf(o, o.pod.t, s.times.departed),
+        perfect: o.pod.outcome === 'TESLIM' && !T.damaged && !T.over, t: o.pod.t };
+    });
+    return {
+      id: s.id, plate: s.plate, status: s.status, phase: phaseOf(s), created: s.times.created,
+      facility: s.facilityId || null, dock: s.dockId || null, shift: shiftOf(s.times.loadStart || s.times.gateIn || s.times.created, o2.shifts), vtype: s.vtype, groups,
+      units: L.length, loadMin: mins(s.times.loadStart, s.times.loadDone),
+      fillW: plan && plan.stats ? plan.stats.weight : null, fillV: plan && plan.stats ? plan.stats.volume : null,
+      ftr: loaded ? !(s.errors || misScan || reload) : null,
+      waitMin: mins(s.times.gateIn, s.times.loadStart), dwellMin: mins(s.times.gateIn, s.times.departed || s.times.sealed),
+      weighDev: s.weigh ? wd : null, sealNc: sealed ? sealNc : null, orders: ords
+    };
+  }
+  function kpiAgg(rows) {
+    const ords = rows.flatMap(r => r.orders), timed = ords.filter(o => o.onTime != null);
+    const ftrR = rows.filter(r => r.ftr != null), wR = rows.filter(r => r.weighDev != null), sR = rows.filter(r => r.sealNc != null);
+    const lh = rows.filter(r => r.loadMin), hours = lh.reduce((a, r) => a + r.loadMin, 0) / 60;
+    return {
+      shipments: rows.length, orders: ords.length,
+      loadMin: avgOf(rows.map(r => r.loadMin)), fillW: avgOf(rows.map(r => r.fillW)), fillV: avgOf(rows.map(r => r.fillV)),
+      ftr: rate(ftrR.filter(r => r.ftr).length, ftrR.length), ftrN: ftrR.length,
+      otd: rate(timed.filter(o => o.onTime).length, timed.length), otdN: timed.length,
+      waitMin: avgOf(rows.map(r => r.waitMin)), dwellMin: avgOf(rows.map(r => r.dwellMin)),
+      perfect: rate(ords.filter(o => o.perfect).length, ords.length), perfectN: ords.length,
+      weighDev: rate(wR.filter(r => r.weighDev).length, wR.length), weighN: wR.length,
+      sealNc: rate(sR.filter(r => r.sealNc).length, sR.length), sealN: sR.length,
+      unitsPerHour: hours ? lh.reduce((a, r) => a + r.units, 0) / hours : null
+    };
+  }
+  const KPI_DIMS = { facility: 'Depo / tesis', dock: 'Rampa', shift: 'Vardiya', vtype: 'Araç tipi', group: 'Ürün grubu', customer: 'Müşteri' };
+  /* shipments → { total, groups:[{key, ...KPI}], rows }  · f: {from, to, facility, dock, shift, vtype, group, customer} · by: kırılım */
+  function kpiCompute(shipments, products, f, by, o2) {
+    f = f || {};
+    let rows = shipments.filter(s => s.status !== 'PLANLANDI' && s.status !== 'IPTAL').map(s => Object.assign(kpiRow(s, products, o2), { customers: [...new Set(s.orders.map(o => o.customer))] }));
+    rows = rows.filter(r => (!f.from || r.created >= f.from) && (!f.to || r.created <= f.to) && (!f.facility || r.facility === f.facility) && (!f.dock || r.dock === f.dock)
+      && (!f.shift || r.shift === f.shift) && (!f.vtype || r.vtype === f.vtype) && (!f.group || r.groups.includes(f.group)) && (!f.customer || r.customers.includes(f.customer)));
+    if (f.customer) rows = rows.map(r => Object.assign({}, r, { orders: r.orders.filter(o => o.customer === f.customer) }));
+    const keysOf = r => by === 'group' ? r.groups : by === 'customer' ? r.customers : [r[by] == null ? '—' : r[by]];
+    const groups = [];
+    if (KPI_DIMS[by]) {
+      const m = new Map();
+      rows.forEach(r => keysOf(r).forEach(k => { if (!m.has(k)) m.set(k, []); m.get(k).push(by === 'customer' ? Object.assign({}, r, { orders: r.orders.filter(o => o.customer === k) }) : r); }));
+      for (const [k, rs] of m) groups.push(Object.assign({ key: k }, kpiAgg(rs)));
+      groups.sort((a, b) => b.shipments - a.shipments);
+    }
+    return { total: kpiAgg(rows), groups, rows };
+  }
+
   const E = { AXLE, axleLoads, axleText, axleWarn, roadPut, roadMissing, roadKey: rk, roadGet: k => ROAD.get(k), roadSet: (k, km, min) => ROAD.set(k, { km, min }), VT, STATUS, DONE, isDone, ROUTE_DEF, PRIO_W, PICKUP_STATUS, DRIVER_REQ, hasLoc, hav, hm, hhmm, trNow, routeFor, pickupFit, suggestPickup, pickupLoad, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE,
-    INFO_GROUPS, INFO_FIELDS, ORDER_GROUPS, ORDER_FIELDS, LINE_FIELDS, SEL, cleanInfo, cleanOrderInfo, cleanLineInfo, validateInfo, validateOrders, PRODUCT_GROUPS, PRODUCT_FIELDS, cleanProduct, validateProduct, gtinOk, palletQty, isoContainer, isTCKN, isVKN, isTRPlate };
+    INFO_GROUPS, INFO_FIELDS, ORDER_GROUPS, ORDER_FIELDS, LINE_FIELDS, SEL, cleanInfo, cleanOrderInfo, cleanLineInfo, validateInfo, validateOrders, PRODUCT_GROUPS, PRODUCT_FIELDS, cleanProduct, validateProduct, gtinOk, palletQty,
+    parseGS1, volumeM3, unitConv, convertQty, unitContent, PRODUCT_API, productFromApi, productToApi, FRAGILE_LEVELS, weighCalc, SEAL_EVENT, sealNo, sealClosed, APPROVAL, APPROVAL_STATUS, pendingApprovals, isoContainer, isTCKN, isVKN, isTRPlate,
+    planValidation, securing, adrLabels, adrCat, adrMixPair, adrAssess, adrChecklist, adrReady, ADR_MODE, ADR_GROUPS, needsFoodSep, STAGE, unitStage,
+    LIFECYCLE, EXCEPTION, PHASE, PHASE_NAME, TRANSITIONS, canTransition, phaseOf, CLOSED, isClosed, onRoad, POD_OUTCOME, UNIT_POD, POD_REASON, POD_REDELIVER, E_APPROVAL, FOLLOW, podEvaluate, tripOutcome,
+    trDate, trMin, SHIFTS_DEF, shiftOf, onTimeOf, kpiRow, kpiAgg, kpiCompute, KPI_DIMS };
   if (typeof module !== 'undefined' && module.exports) module.exports = E; else root.YE = E;
 })(this);

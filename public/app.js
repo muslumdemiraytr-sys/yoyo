@@ -4,7 +4,7 @@ const { VT, STATUS, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, g
   isDone, routeFor, suggestPickup, hhmm, hasLoc, PICKUP_STATUS, DRIVER_REQ, pickupLoad, ROUTE_DEF } = YE;
 const STEPS = ['Atama', 'Barkod Doğrulama', 'Yükleme', 'Kantar', 'Mühür', 'Sevke Hazır', 'Dağıtım'];
 const STEPIC = ['kamyon', 'barkod-okut', 'forklift', 'kantar', 'muhur', 'sevk-tamam', 'rota'];
-const STEPIDX = { ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6, YOLDA: 6, BOS: 7 };
+const STEPIDX = { PLANLANDI: 0, ATANDI: 1, HAZIR: 1, YUKLENIYOR: 2, YUKLENDI: 3, TARTILDI: 4, SEVK: 6, YOLDA: 6, TESLIMATTA: 6, TESLIM: 7, KISMI: 7, TESLIM_EDILEMEDI: 7, IADE: 7, BOS: 7, IPTAL: 0 };
 const ROLE = { ofis: 'Ofis', mt: 'Müşteri Temsilcisi', yuklemeci: 'Yüklemeci', forklift: 'Forklift Operatörü', sofor: 'Şoför' };
 const TABS = { sofor: [['rota', 'Rotam'], ['yardim', 'Nasıl kullanılır?']], ofis: [['ofis', 'Ofis Paneli'], ['dagitim', 'Dağıtım ve Alım'], ['rapor', 'Raporlar'], ['yardim', 'Nasıl kullanılır?']], yuklemeci: [['gorev', 'Görevlerim'], ['yardim', 'Nasıl kullanılır?']], forklift: [['forklift', 'Forklift Ekranı'], ['yardim', 'Nasıl kullanılır?']], mt: [['mt', 'İşlerim'], ['yardim', 'Nasıl kullanılır?']] };
 
@@ -27,6 +27,8 @@ async function api(method, url, data, quiet, ms) {
   } catch (e) { if (!quiet) toast('Sunucuya ulaşılamıyor. Wi-Fi bağlantısını kontrol edin.'); e.offline = true; throw e; }
   if (r.status === 401 && url !== '/api/login') { st = null; showLogin(); throw new Error('auth'); }
   const j = await r.json().catch(() => ({}));
+  // PIN'i ofis tarafından belirlenen hesap: önce kendi PIN'ini belirlemeli (sunucu kuralı) → PIN ekranı
+  if (r.status === 403 && j.mustChangePin) { if (st && st.me) { st.me.mustChangePin = true; safeRender(); } throw new Error('pin'); }
   if (!r.ok) { toast(j.error || 'İstek başarısız'); throw new Error(j.error || r.status); }
   return j;
 }
@@ -60,6 +62,14 @@ const OFFLINE_ACTIONS = ['scan', 'place'];
 const oqKey = () => 'yoyo-oq-' + (st && st.me ? st.me.id : '');
 function oqGet() { try { return JSON.parse(localStorage.getItem(oqKey()) || '[]'); } catch (e) { return []; } }
 function oqSet(q) { try { localStorage.setItem(oqKey(), JSON.stringify(q)); } catch (e) {} }
+// Sunucunun reddettiği çevrimdışı işlemler silinmez: saha ekranında listelenir, yeniden denenir ya da bilerek kaldırılır
+const oqfKey = () => 'yoyo-oqf-' + (st && st.me ? st.me.id : '');
+function oqfGet() { try { return JSON.parse(localStorage.getItem(oqfKey()) || '[]'); } catch (e) { return []; } }
+function oqfSet(q) { try { localStorage.setItem(oqfKey(), JSON.stringify(q.slice(-100))); } catch (e) {} }
+// Her işleme benzersiz kimlik (idempotency): ağ kopup yeniden gönderilse de sunucu işlemi bir kez uygular
+const newOpId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12));
+function nextSeq() { let n = 0; try { n = +(localStorage.getItem('yoyo-seq') || 0) + 1; localStorage.setItem('yoyo-seq', String(n)); } catch (e) { n = Date.now(); } return n; }
+const opMeta = (s, extra) => Object.assign({ opId: newOpId(), clientTs: Date.now(), seq: nextSeq() }, s ? { baseStatus: s.status } : {}, extra);
 const unitByKey = (s, raw) => { const k = scanKey(raw); return s.units.find(u => u.code === k || u.sscc === k); };
 // Bekleyen işlemleri ekrandaki duruma işle (sunucudan yeni durum gelse de kaybolmasın)
 function applyPending() {
@@ -94,17 +104,19 @@ function queueOffline(id, action, data) {
   const s = byId(id);
   const bad = s ? offlineCheck(s, action, data.code) : 'Araç bulunamadı.';
   if (bad) { ui.flash = { id, type: /^HATA|SIRA/.test(bad) ? 'err' : 'warn', msg: bad }; feedback('err'); render(); return; }
-  const q = oqGet(); q.push({ id, action, data, t: Date.now() }); oqSet(q);
+  const q = oqGet(); q.push({ id, action, data: Object.assign({}, data, opMeta(s, data.opId ? { opId: data.opId } : null)), t: Date.now() }); oqSet(q);
   applyPending();
   const u = unitByKey(s, data.code);
   ui.flash = { id, type: 'warn', msg: `Bağlantı yok: ${u.code} cihazda sıraya alındı (${q.length} işlem bekliyor). Bağlantı gelince otomatik gönderilecek.` };
   feedback('ok'); render();
 }
 let flushing = false, lastFail = 0;
+const unitLabel = it => (it.data && it.data.code) || it.action;
+function oqFail(it, msg) { oqfSet(oqfGet().concat([Object.assign({}, it, { err: String(msg).slice(0, 300), failedAt: Date.now() })])); }
 async function flushOffline() {
-  if (flushing || !st || !oqGet().length) return;
+  if (flushing || !st || st.me.mustChangePin || !oqGet().length) return;
   flushing = true;
-  const errs = []; let sent = 0;
+  let sent = 0, failed = 0;
   try {
     while (true) {
       const q = oqGet(); if (!q.length) break;
@@ -112,26 +124,43 @@ async function flushOffline() {
       try {
         const r = await api('POST', `/api/shipments/${it.id}/${it.action}`, it.data, true, 10000);
         sent++;
-        if (r.flash && r.flash.type === 'err') errs.push(r.flash.msg);
+        if (r.flash && r.flash.type === 'err') { failed++; oqFail(it, r.flash.msg); }
+        else if (r.conflict && r.conflict.expected) toast(`${unitLabel(it)}: araç durumu siz çevrimdışıyken değişmişti (${STATUS[r.conflict.expected] || r.conflict.expected} → ${STATUS[r.conflict.actual] || r.conflict.actual}); sunucu işlemi yeniden doğruladı.`);
       } catch (e) {
         if (e.offline) { lastFail = Date.now(); break; } // hâlâ bağlantı yok: sırada kalsın
-        if (e.message === 'auth') break; // oturum düştü: yeniden girişten sonra gönderilir
-        errs.push(`${it.data.code}: ${e.message}`); // sunucu reddetti (yetki, silinmiş araç vb.)
+        if (e.message === 'auth' || e.message === 'pin') break; // oturum düştü ya da PIN belirlenmeli: sonra gönderilir
+        failed++; oqFail(it, e.message); // sunucu reddetti (yetki, silinmiş araç, işlem kimliği çakışması vb.)
       }
       oqSet(oqGet().slice(1));
     }
   } finally { flushing = false; }
-  if (sent) {
+  if (sent || failed) {
     toast(`Bağlantı geldi: bekleyen ${sent} işlem gönderildi.`);
-    if (errs.length) { ui.flash = { type: 'err', msg: 'Çevrimdışı işlemlerden reddedilenler: ' + errs.join(' · ') }; feedback('err'); }
+    if (failed) { ui.flash = { type: 'err', msg: `${failed} çevrimdışı işlem senkronize edilemedi. Ayrıntılar ekranın üstündeki listede.` }; feedback('err'); }
     try { await refresh(); } catch (e) {}
   }
+}
+// Senkronize edilemeyen işlemi yeniden dene (aynı işlem kimliğiyle) ya da listeden kaldır
+async function oqfRetry(i) {
+  const f = oqfGet(), it = f[i]; if (!it) return;
+  oqfSet(f.filter((_, k) => k !== i));
+  const q = oqGet(); q.push({ id: it.id, action: it.action, data: it.data, t: it.t }); oqSet(q);
+  await flushOffline(); render();
+}
+function oqfDrop(i) {
+  const f = oqfGet(), it = f[i]; if (!it) return;
+  if (!confirm(`${unitLabel(it)} işlemi listeden kaldırılsın mı? Bu işlem sunucuya hiç işlenmedi.`)) return;
+  oqfSet(f.filter((_, k) => k !== i)); render();
 }
 window.addEventListener('online', () => flushOffline());
 setInterval(() => { if (oqGet().length) flushOffline(); }, 15000);
 function offlineBanner() {
-  const n = st ? oqGet().length : 0;
-  return n ? `<div class="flash warn wait">${ill('baglanti-yok', 112)}<div>${ic('bekliyor')} ${n} okutma cihazda bekliyor; bağlantı gelince otomatik gönderilecek. <button class="btn sm" onclick="flushOffline()">Şimdi dene</button></div></div>` : '';
+  const n = st ? oqGet().length : 0, f = st ? oqfGet() : [];
+  const A = { scan: 'Okutma', place: 'Yerleştirme' };
+  return (n ? `<div class="flash warn wait">${ill('baglanti-yok', 112)}<div>${ic('bekliyor')} ${n} okutma cihazda bekliyor; bağlantı gelince otomatik gönderilecek. <button class="btn sm" onclick="flushOffline()">Şimdi dene</button></div></div>` : '')
+    + (f.length ? `<div class="flash err syncfail"><div><b>${ic('uyari')} Senkronize edilemeyen ${f.length} işlem</b><div class="hint">Bu işlemler sunucuya işlenmedi. Nedeni okuyun; düzelttikten sonra yeniden deneyin ya da gereksizse kaldırın.</div>
+      <ul class="sflist">${f.map((x, i) => { const s = byId(x.id); return `<li><b>${esc(A[x.action] || x.action)}</b> · <span class="mono">${esc(unitLabel(x))}</span>${s ? ' · ' + esc(s.plate) : ''} · <span class="muted">${fdt(x.t)}</span><div class="sfmsg">${glyph(x.err)}</div>
+        <div class="row"><button class="btn sm" onclick="oqfRetry(${i})">Yeniden dene</button><button class="btn sm ghost" onclick="oqfDrop(${i})">Kaldır</button></div></li>`; }).join('')}</ul></div></div>` : '');
 }
 
 // Barkod okuyucular çok hızlı okutur: işlemleri sırayla gönder
@@ -145,8 +174,11 @@ function act(id, action, data) {
       if (!navigator.onLine || oqGet().length) return queueOffline(id, action, data);
     }
     try {
-      const r = await api('POST', `/api/shipments/${id}/${action}`, data || {}, off, off ? 10000 : 0);
+      const body = Object.assign({}, data || {}, opMeta(byId(id)));
+      if (off) data = body; // ağ hatasında kuyruğa aynı işlem kimliğiyle girer
+      const r = await api('POST', `/api/shipments/${id}/${action}`, body, off, off ? 10000 : 0);
       if (r.flash) { ui.flash = Object.assign({ id }, r.flash); feedback(r.flash.type); }
+      if (r.replayed && r.flash) ui.flash.msg += ' (önceki gönderim sunucuda zaten işlenmişti)';
       if (r.flash && r.flash.type === 'ok' && ['weigh', 'seal', 'close', 'start'].includes(action)) ui.tmp = {};
       await refresh();
       if (ui.flash && ui.flash.id === id && !ui.flash.status) { const s = byId(id); ui.flash.status = s ? s.status : 'x'; }
@@ -200,14 +232,14 @@ async function showLogin() {
   $('#app').innerHTML = `<section class="login-hero"><div class="login-grid">
     <div>
       <div class="logo" style="margin-bottom:28px"><img class="logo-mark" src="logo-192.png" alt="yo² logosu" style="width:56px;height:56px;border-radius:8px"><div><b style="color:#fff">yoyo</b><small style="color:#cfcde6">Yükleme &amp; Operasyon</small></div></div>
-      <span class="eyebrow">Depo ve sevkiyat platformu</span>
+      <span class="eyebrow">Depo yükleme, sevkiyat doğrulama ve saha operasyon platformu</span>
       <h1>Depodan çıkan her araç <span class="lime rot" aria-live="off"><span class="rot-w">barkodla doğrulanır.</span></span></h1>
-      <p>Ofis, yüklemeci ve forklift operatörü aynı canlı ekranda. Barkod doğrulama, akıllı yükleme planı, fotoğraf, kantar ve mühür kaydı tek akışta.</p>
+      <p>Ofis, yüklemeci, forklift operatörü, şoför ve müşteri temsilcisi aynı operasyon ekranında. Barkod doğrulama, kurallara uygun yükleme planı, fotoğraf, kantar, mühür ve teslim kaydı tek akışta.</p>
       <div class="hero-links"><a class="btn sm" href="#nedir">YOYO nedir?</a><a class="btn sm" href="#nasil">Nasıl kullanılır?</a></div>
       <ul class="hero-pts">
         <li><span data-ic="barkod-okut"></span><div><b>Barkodla doğrula</b><small>Tüm yükler okutulmadan yükleme başlamaz.</small></div></li>
         <li><span data-ic="plan-ustten"></span><div><b>Plana göre yükle</b><small>Forkliftçi her yükün yerini, katını ve yönünü görür.</small></div></li>
-        <li><span data-ic="muhur"></span><div><b>Kanıtla kapat</b><small>Fotoğraf, kantar ve mühür kayıt altında.</small></div></li>
+        <li><span data-ic="muhur"></span><div><b>Kayıtla kapat</b><small>Fotoğraf, kantar ve mühür kaydı zaman damgası ve SHA-256 bütünlük özetiyle saklanır.</small></div></li>
       </ul>
     </div>
     <div class="login-card">
@@ -235,6 +267,35 @@ async function loginNow(f) {
   ui = { tab: null, shipSel: null, flSel: null, flash: null, tmp: {}, draft: null, preview: null, draftErr: null };
   await start();
 }
+/* ---------- kendi PIN'ini değiştirme (tüm roller) ----------
+   Yeni açılan ya da PIN'i ofis tarafından sıfırlanan hesap, kendi PIN'ini belirlemeden işlem yapamaz (sunucu kuralı; görev ayrılığı). */
+function pinView(forced) {
+  const intro = forced
+    ? "PIN'iniz ofis tarafından belirlendi. Güvenliğiniz ve görev ayrılığı için devam etmeden önce yalnızca sizin bildiğiniz yeni bir PIN belirleyin."
+    : 'Yeni PIN yalnızca sizin bildiğiniz 4–8 haneli bir sayı olmalı. Diğer cihazlardaki oturumlarınız kapanır.';
+  const cancel = forced ? '<button type="button" class="btn ghost" onclick="logout()">Çıkış</button>' : '<button type="button" class="btn" onclick="closeModal()">Vazgeç</button>';
+  return `<div class="card" style="max-width:460px;margin:24px auto"><h2 style="margin-top:0">${ic('kilit')}PIN belirleyin</h2>
+    <p class="muted" style="margin-top:0">${esc(intro)}</p>
+    <form onsubmit="event.preventDefault();savePin(this)">
+      <label for="pinCur">Mevcut PIN</label><input id="pinCur" name="c" class="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" required>
+      <label for="pinNew" style="margin-top:12px">Yeni PIN (4–8 rakam)</label><input id="pinNew" name="n" class="pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" required>
+      <label for="pinNew2" style="margin-top:12px">Yeni PIN (tekrar)</label><input id="pinNew2" name="n2" class="pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" required>
+      <div id="pinErr" aria-live="polite"></div>
+      <div class="row" style="margin-top:16px"><button class="btn cta">Kaydet</button>${cancel}</div>
+    </form></div>`;
+}
+function pinChange() { openModal(pinView(false)); const c = $('#pinCur'); if (c) c.focus(); }
+async function savePin(f) {
+  const say = m => { $('#pinErr').innerHTML = `<p class="ferr" role="alert">${ic('uyari')}<span>${esc(m)}</span></p>`; };
+  if (!/^\d{4,8}$/.test(f.n.value)) return say('PIN 4–8 haneli rakam olmalı.');
+  if (f.n.value !== f.n2.value) return say('Yeni PIN ile tekrarı aynı değil.');
+  return busy(f.querySelector('button.cta'), async () => {
+    let r; try { r = await api('POST', '/api/me/pin', { current: f.c.value, pin: f.n.value }); } catch (e) { return; }
+    if (r.errors) { f.c.value = ''; return say(r.errors.join(' ')); }
+    closeModal(); toast('✓ PIN güncellendi.');
+    await refresh(); flushOffline();
+  });
+}
 async function logout() { try { await api('POST', '/api/logout'); } catch (e) {} st = null; showLogin(); }
 
 /* ---------- ana sayfa: YOYO nedir, nasıl kullanılır ---------- */
@@ -258,17 +319,19 @@ function homeGuide(inApp) {
   ];
   const start = [
     ['Ofis olarak giriş yapın', 'İlk girişte yönetici PIN’inizle girin ve PIN’inizi değiştirin.'],
-    ['Personeli ekleyin', 'Ofis Paneli → Ayarlar → Personel ve Erişim: her yüklemeci ve forklift operatörü için ad, rol ve PIN.'],
+    ['Saha personelini ekleyin', 'Ofis Paneli → Ayarlar → Personel ve Erişim: her yüklemeci ve forklift operatörü için ad, rol ve PIN.'],
+    ['Şoförleri tanımlayın', 'Aynı bölümde rolü “Şoför” seçip ad ve PIN verin. Aracı şoföre Dağıtım ve Alım ekranından atayın. Şoför yalnızca kendisine atanan aracın rotasını, duraklarını ve teslim ekranını görür.'],
+    ['Müşteri temsilcilerini tanımlayın', 'Rolü “Müşteri Temsilcisi” seçin; açılan “Yetkili müşteriler” alanına temsilcinin işlerini göreceği müşterileri yazın (boş bırakılırsa kısıt yoktur). Temsilci “İşlerim” ekranından müşteri işlerini açar ve izler; sürücü kimliği gibi kişisel bilgileri göremez.'],
     ['Ürün kartlarını girin', 'Ölçü, ağırlık, istif ve ADR bilgileriyle tek tek ya da Excel/CSV şablonuyla toplu.'],
     ['İlk aracı atayın', 'Yeni Araç Ataması formunu doldurun; yüklemecinin telefonunda görev hemen görünür.'],
-    ['Sahada telefonla kullanın', 'Personel kendi adı ve PIN’iyle girer. Telefonda “Ana ekrana ekle” ile uygulama gibi açılır.']
+    ['Sahada telefonla kullanın', 'Yüklemeci, forklift operatörü, şoför ve müşteri temsilcisi kendi adı ve PIN’iyle girer; her rol yalnızca kendi ekranını görür. Telefonda “Ana ekrana ekle” ile uygulama gibi açılır.']
   ];
   const feats = [
     ['barkod-okut', 'El terminali veya kamera', 'Bluetooth/el terminali okuyucular ve telefon kamerası ile barkod okutma.'],
     ['plan-ustten', 'Akıllı yükleme planı', 'Araç tabanına göre yerleşim, istif sınırları, kırılgan ve ADR kuralları.'],
     ['palet', 'GS1 / SSCC etiketleri', 'Firma önekinizle uluslararası geçerli palet etiketleri basılır.'],
     ['excel-ice-aktar', 'Excel / CSV', 'Sipariş ve ürünleri içe aktarın; tüm kayıtları Excel olarak indirin.'],
-    ['kamera-kanit', 'Fotoğraf kanıtı', 'Her fotoğraf zaman damgası ve parmak iziyle (SHA-256) saklanır.'],
+    ['kamera-kanit', 'Fotoğraf kaydı', 'Fotoğraf zaman damgası ve SHA-256 bütünlük özetiyle kaydedilir.'],
     ['rapor-pdf', 'Teslim raporu', 'Araç, yük, fotoğraf, kantar ve mühür bilgileriyle imzaya hazır PDF.'],
     ['sorun-uyari', 'Sorun bildirimi', 'Hasarlı ya da eksik yük sahadan bildirilir, ofis karar verir.'],
     ['cevrimdisi', 'Çevrimdışı okutma', 'Wi-Fi koparsa okutmalar cihazda bekler, bağlantı gelince gönderilir.'],
@@ -279,24 +342,24 @@ function homeGuide(inApp) {
     ['İnternet koparsa ne olur?', 'Barkod okutmaları cihazda sıraya alınır ve bağlantı gelince aynı sırayla otomatik gönderilir. Fotoğraf, kantar ve mühür için bağlantı gerekir.'],
     ['Hangi barkodlar okunur?', 'GS1-128 (SSCC), EAN-13, ITF-14 ve Code 128 gibi yaygın barkodlar. El terminali her cihazda çalışır; telefon kamerası Android Chrome’da ve güvenli (HTTPS) bağlantıda çalışır.'],
     ['PIN’imi unuttum, ne yapmalıyım?', 'Ofis yöneticisi Ayarlar → Personel ve Erişim bölümünden size yeni PIN verebilir.'],
-    ['Yanlış yük araca yüklenebilir mi?', 'Hayır. Araca ait olmayan, plan dışı ya da sırası gelmemiş yük ve yanlış mühür sunucuda reddedilir; her deneme kayda geçer.'],
+    ['Sistem yanlış yükü nasıl önler?', 'Araca ait olmayan, plan dışı ya da sırası gelmemiş bir yük okutulduğunda ve mühür numarası uyuşmadığında işlem sunucuda reddedilir; deneme kayda geçer. Okutulmadan araca konan yükü sistem göremez; bu riski fotoğraf ve kantar kontrolleri azaltır.'],
     ['İngilizce kullanılabilir mi?', 'Evet. Üst çubuktaki EN / TR düğmesiyle dil değişir; Excel dökümü de seçili dilde alınır.']
   ];
   return `<div class="home${inApp ? ' in-app' : ''}">
   ${inApp ? '' : homeDemo()}
   <section class="hsec" id="nedir">
     <span class="eyebrow">YOYO nedir?</span>
-    <h2>Depodan çıkan her aracın doğru, eksiksiz ve kanıtlı yüklenmesi</h2>
-    <p class="lead">YOYO, depo ve sevkiyat ekipleri için web tabanlı bir yükleme ve operasyon platformudur. Ofis aracı atar, sistem yükleme planını hazırlar; sahada her yük barkodla doğrulanır ve araç fotoğraf, kantar ve mühür kaydıyla sevke çıkar. Kurulum gerekmez: telefon, tablet ve bilgisayar tarayıcısında çalışır.</p>
+    <h2>Depodan çıkan araçlarda yanlış ve eksik yük riskini azaltan, kayıtlı yükleme süreci</h2>
+    <p class="lead">YOYO, web tabanlı bir Depo Yükleme, Sevkiyat Doğrulama ve Saha Operasyon Yönetim Platformudur. ERP ya da tam kapsamlı depo yönetim sistemi (WMS) değildir; sipariş ve ürün verisini bu sistemlerden alır, sahadaki yükleme ve teslimatı doğrular. Ofis aracı atar, sistem yükleme planını hazırlar; sahada yükler barkodla doğrulanır ve araç fotoğraf, kantar ve mühür kaydıyla sevke çıkar. Kurulum gerekmez: telefon, tablet ve bilgisayar tarayıcısında çalışır.</p>
     <div class="hval">
-      <div>${I('dogru-yuk')}<b>Yanlış yük çıkmaz</b><small>Araca ait olmayan ya da eksik yük, yükleme başlamadan yakalanır.</small></div>
-      <div>${I('doldurma')}<b>Araç doğru doldurulur</b><small>Ağırlık, istif, kırılganlık ve teslim sırasına göre plan hazırlanır.</small></div>
-      <div>${I('kayit')}<b>Her adım kayıt altında</b><small>Kim, ne zaman, ne yaptı; fotoğraf, kantar ve mühürle birlikte raporlanır.</small></div>
+      <div>${I('dogru-yuk')}<b>Yanlış ve eksik yük riskini azaltır</b><small>Okutulan yük siparişle karşılaştırılır; araca ait olmayan ya da eksik yük yükleme başlamadan uyarı verir.</small></div>
+      <div>${I('doldurma')}<b>Araç kapasitesi ve yükleme kurallarına uygun yerleşim planı oluşturulur</b><small>Ağırlık, istif, kırılganlık ve teslim sırası dikkate alınır.</small></div>
+      <div>${I('kayit')}<b>Her kritik operasyon adımını kayıt altına alır</b><small>Kim, ne zaman, ne yaptı; fotoğraf, kantar ve mühürle birlikte raporlanır.</small></div>
     </div>
   </section>
   <section class="hsec">
     <span class="eyebrow">Kim ne yapar?</span>
-    <h2>Dört rol, tek canlı ekran</h2>
+    <h2>Beş rol, tek operasyon ekranı</h2>
     <div class="hgrid h2c">${roles.map(([i, t, d, l]) => `<div class="hcard">${I(i)}<b>${t}</b><small>${d}</small><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></div>`).join('')}</div>
   </section>
   <section class="hsec" id="nasil">
@@ -332,7 +395,7 @@ function homeGuide(inApp) {
 const HERO_ROT = ['barkodla doğrulanır.', 'plana göre yüklenir.', 'kantarda tartılır.', 'mühürle kapanır.', 'sevke hazır çıkar.'];
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function homeMarquee() {
-  const pills = ['GS1-128 · SSCC', 'EAN-13 · ITF-14', 'ADR · UN No', 'FIFO · FEFO · LIFO', 'Excel / CSV', 'e-İrsaliye', 'KVKK', 'Çevrimdışı okutma', 'Fotoğraf kanıtı', 'Kantar', 'Mühür', 'Teslim raporu (PDF)', 'Çok duraklı teslimat', 'Soğuk zincir'];
+  const pills = ['GS1-128 · SSCC', 'EAN-13 · ITF-14', 'ADR · UN No', 'FIFO · FEFO · LIFO', 'Excel / CSV', 'e-İrsaliye', 'KVKK', 'Çevrimdışı okutma', 'Fotoğraf kaydı', 'Kantar', 'Mühür', 'Teslim raporu (PDF)', 'Çok duraklı teslimat', 'Soğuk zincir'];
   return `<ul class="hbadges" aria-label="Desteklenen standartlar ve yetenekler">${pills.map(p => `<li>${p}</li>`).join('')}</ul>`;
 }
 function homeDemo() {
@@ -523,6 +586,11 @@ function safeRender() {
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender) { pendingRender = false; safeRender(); } }, 0));
 function render() {
   if (!st) return;
+  if (st.me.mustChangePin) {
+    $('#head').hidden = false; $('#meName').textContent = `${st.me.name} · ${ROLE[st.me.role]}`; $('#tabs').innerHTML = '';
+    $('#app').innerHTML = pinView(true); $('#app').dataset.view = 'pin'; const c = $('#pinCur'); if (c) c.focus();
+    return;
+  }
   const vp = document.querySelector('#app .veh-pick'), vpLeft = vp ? vp.scrollLeft : null;
   const prevView = $('#app').dataset.view, prevBars = prevView === ui.tab ? [...document.querySelectorAll('#app .progress i')].map(i => { const w = i.parentNode.getBoundingClientRect().width; return w ? (i.getBoundingClientRect().width / w * 100).toFixed(2) + '%' : i.style.width; }) : [];
   $('#head').hidden = false;
@@ -555,7 +623,7 @@ function pageHead() {
       : ['Görevlerim', `Merhaba ${esc(first)}, şu an <span class="hl">atanmış araç</span> yok`, 'Ofis size araç atadığında burada otomatik görünür.'],
     yardim: ['Nasıl kullanılır?', `<span class="hl">Adım adım</span> YOYO ile sevkiyat`, 'Kim ne yapar, bir araç nasıl yüklenir ve sevke hazırlanır, hepsi bu sayfada.'],
     dagitim: ['Dağıtım ve alım', (st.pickups || []).some(p => p.status === 'BEKLIYOR') ? `<span class="hl">${st.pickups.filter(p => p.status === 'BEKLIYOR').length} alım</span> araç bekliyor` : `<span class="hl">${sh.filter(s => s.status === 'YOLDA').length} araç</span> dağıtımda`, 'Rota, teslim sırası, alım talepleri ve şoför bildirimleri. Güvenlik ve kapasite kuralları her zaman önce gelir.'],
-    rota: sh.some(s => ['SEVK', 'YOLDA'].includes(s.status)) ? ['Rotam', `Merhaba ${esc(first)}, <span class="hl">rotanız</span> hazır`, 'Durakları sırayla izleyin; teslim ve alımları buradan onaylayın.'] : ['Rotam', `Merhaba ${esc(first)}, şu an <span class="hl">aktif rota</span> yok`, 'Ofis size araç atadığında ve araç sevke hazır olduğunda rotanız burada görünür.'],
+    rota: sh.some(s => YE.onRoad(s)) ? ['Rotam', `Merhaba ${esc(first)}, <span class="hl">rotanız</span> hazır`, 'Durakları sırayla izleyin; teslim ve alımları buradan onaylayın.'] : ['Rotam', `Merhaba ${esc(first)}, şu an <span class="hl">aktif rota</span> yok`, 'Ofis size araç atadığında ve araç sevke hazır olduğunda rotanız burada görünür.'],
     mt: (() => { const my = (st.pickups || []).filter(p => p.mtId === st.me.id), chk = my.filter(p => p.status === 'TAMAMLANDI').length;
       return ['Müşteri temsilcisi', chk ? `<span class="hl">${chk} iş</span> evrak kontrolü bekliyor` : `Merhaba ${esc(first)}, <span class="hl">${my.filter(p => !['KAPANDI', 'IPTAL'].includes(p.status)).length} açık iş</span>`, 'Yük tipi, ölçü, ağırlık, çıkış ve varış yeriyle iş açın; şoför teslim evrakını işleyince iş tamamlanır, evrak kontrolüyle kapanır.']; })(),
     forklift: ['Forklift ekranı', loading ? `<span class="hl">${loading} araç</span> yükleniyor` : 'Yükleme <span class="hl">bekleniyor</span>', 'Sıradaki yükü okutun; yeri, katı ve yönü ekranda.']
@@ -575,7 +643,7 @@ function tags(p) {
     + (p.lotControl ? '<span class="tag t-st">LOT</span>' : '') + (p.expiryControl ? '<span class="tag t-st">SKT</span>' : '') + (p.humidity ? '<span class="tag t-st">NEM</span>' : '');
 }
 // Tamamlanan: dolu turkuaz ve tik · etkin: lacivert ve halkalı · bekleyen: çerçeveli ve soluk; adımlar ince çizgiyle bağlı
-function stepper(s) { const k = STEPIDX[s.status], n = ['YOLDA', 'BOS'].includes(s.status) ? 7 : 6; return `<ol class="stepper" aria-label="Araç adımları">${STEPS.slice(0, n).map((n, i) => `<li class="${i < k ? 'done' : i === k ? 'now' : 'todo'}"${i === k ? ' aria-current="step"' : ''}>${ic(i < k ? 'tamam' : STEPIC[i])}<span>${n}</span></li>`).join('')}</ol>`; }
+function stepper(s) { const k = STEPIDX[s.status], n = YE.onRoad(s) && s.status !== 'SEVK' || YE.isClosed(s) ? 7 : 6; return `<ol class="stepper" aria-label="Araç adımları">${STEPS.slice(0, n).map((n, i) => `<li class="${i < k ? 'done' : i === k ? 'now' : 'todo'}"${i === k ? ' aria-current="step"' : ''}>${ic(i < k ? 'tamam' : STEPIC[i])}<span>${n}</span></li>`).join('')}</ol>`; }
 function allPhotos(s) {
   const a = s.photos.map(p => ({ name: p.name, url: p.url, t: p.t, who: p.who }));
   if (s.weigh) a.push({ name: 'Kantar', url: s.weigh.url, t: s.weigh.t, who: s.weigh.who });
@@ -646,7 +714,128 @@ function planSummary(p) {
     <div class="kpi"><small>Hacim doluluğu</small><b>${pct(p.stats.volume)}</b></div>
     <div class="kpi"><small>Toplam ağırlık</small><b>${fmt(p.stats.totalKg)} kg</b><small>Limitin ${pct(p.stats.weight)}</small></div>
     <div class="kpi"><small>Kullanılan boy</small><b>${fmt(p.stats.loadLen / 100)} m</b><small>${p.stats.stacks} istif · ${p.seq.length} birim</small></div></div>
-    ${p.warnings.map(w => `<div class="flash err">${ic('uyari')}${esc(w)}</div>`).join('')}${p.notes.map(n => `<div class="note">${esc(n)}</div>`).join('')}`;
+    ${planWarn(p).map(w => `<div class="flash err">${ic('uyari')}${esc(w)}</div>`).join('')}${p.notes.map(n => `<div class="note">${esc(n)}</div>`).join('')}${planChecks(p)}`;
+}
+// doğrulama kartlarında gösterilen hatalar üstte tekrar edilmez
+const planWarn = p => { const v = p.validation; if (!v) return p.warnings; const m = new Set(['physical', 'weight', 'access'].flatMap(k => v[k].issues.map(i => i.msg))); return p.warnings.filter(w => !m.has(w)); };
+/* ---------- Faz 2: yükleme planının üç bağımsız doğrulaması ---------- */
+const VLVL = { ok: ['tamam', 'Uygun'], warn: ['uyari', 'Uyarılı'], err: ['kapat', 'Uygun değil'] };
+const VNAME = { physical: ['plan-ustten', 'a) Fiziksel yerleşim', 'Boyut, istif dayanımı, kapı yönü, ADR ayrımı, sabitleme'], weight: ['kantar', 'b) Ağırlık ve kapasite', 'Toplam tonaj, aks dağılımı, ağırlık merkezi'], access: ['rota', 'c) Teslimat erişilebilirliği', 'Durak sırası ve boşaltma yönü'] };
+function cogSVG(p, vtype) {
+  const c = p.validation.weight.cog, vt = VT[vtype]; if (!c || !vt) return '';
+  const W = 220, k = W / vt.L, H = Math.max(28, vt.W * k), st = (p.stacks || []).map(x => `<rect x="${(x.x * k).toFixed(1)}" y="${(x.y * k).toFixed(1)}" width="${(x.dl * k).toFixed(1)}" height="${(x.dw * k).toFixed(1)}" class="cg-st${x.adr ? ' adr' : ''}"/>`).join('');
+  return `<svg class="cogsvg" viewBox="-4 -4 ${W + 8} ${H + 8}" role="img" aria-label="Ağırlık merkezi (üstten görünüm)"><rect x="0" y="0" width="${W}" height="${H.toFixed(1)}" class="cg-box"/><rect x="-4" y="${(H / 2 - 8).toFixed(1)}" width="4" height="16" class="cg-cab"/>${st}
+    <line x1="0" x2="${W}" y1="${(H / 2).toFixed(1)}" y2="${(H / 2).toFixed(1)}" class="cg-mid"/><circle cx="${(c.x * k).toFixed(1)}" cy="${(c.y * k).toFixed(1)}" r="5" class="cg-dot"/></svg>`;
+}
+function vCard(k, o, extra) {
+  const [icn, title, sub] = VNAME[k], L = VLVL[o.level] || VLVL.ok;
+  return `<div class="vcard v-${o.level}"><div class="vc-h">${ic(icn)}<div><b>${title}</b><small>${sub}</small></div><span class="vc-s">${ic(L[0])}${L[1]}</span></div>
+    ${o.issues.length ? `<ul class="vc-i">${o.issues.map(i => `<li class="${i.level}">${esc(i.msg)}</li>`).join('')}</ul>` : ''}${extra || ''}${o.notes.length ? `<ul class="vc-n">${o.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}</div>`;
+}
+function planChecks(p, vtype) {
+  const v = p && p.validation; if (!v) return '';
+  const w = v.weight, a = v.access, vt = vtype || ui.vtypeFor;
+  const axles = (w.axles || []).map(x => `<div class="vc-ax"><small>${esc(x.name)}</small>${bar(Math.min(x.kg, x.max), x.max, x.kg <= x.max)}<small>${fmt(x.kg / 1000)} / ${fmt(x.max / 1000)} t</small></div>`).join('');
+  const cog = w.cog ? `<p class="vc-cg"><small>Ağırlık merkezi: kabinden ${fmt(w.cog.x / 100)} m · yanal ${fmt(w.cog.y)} cm · yükseklik ${fmt(w.cog.z)} cm</small></p>${vt ? cogSVG(p, vt) : ''}` : '';
+  const stops = a.perStop.length ? `<ul class="vc-st">${a.perStop.map(x => `<li class="${x.ok ? 'ok' : 'err'}">${ic(x.ok ? 'tamam' : 'uyari')}<b>${x.stop ? x.stop + '. durak' : 'Sırasız'}</b> · ${x.units} birim${x.blockedBy.length ? ' · önünü kapatan: ' + x.blockedBy.map(b => b ? b + '. durak' : 'sırasız').join(', ') : ''}</li>`).join('')}</ul>` : '';
+  return `<div class="vcards">${vCard('physical', v.physical)}${vCard('weight', w, axles + cog)}${vCard('access', a, `<p class="vc-cg"><small>Yükleme / boşaltma yönü: ${esc(SEL.loadSide[a.access] || a.access)}</small></p>` + stops)}</div>`;
+}
+
+/* ---------- Faz 2: ADR uygunluk ve yükleme / sevk öncesi kontrol listesi ---------- */
+const ADRG = { isaret: 'İşaretleme ve etiket', evrak: 'Taşıma evrakı', surucu: 'Sürücü', arac: 'Araç ve ekipman', yuk: 'Yük ve ayrıştırma' };
+function adrCard(s, office) {
+  const A = s.adrState; if (!A) return '';
+  const edit = !isDone(s), fn = office ? 'officeAct' : 'act';
+  const rows = A.rows.map(r => `<tr><td><b>UN ${esc(r.un || '—')}</b></td><td>${esc(r.psn || r.name)}</td><td>${esc(r.labels.join(' + '))}${r.pg ? ' · AG ' + esc(r.pg) : ''}</td><td>${r.lq ? 'LQ' : r.eq ? 'EQ' : r.cat + '. kat.'}</td><td>${r.n} birim · ${fmt(r.qty)} kg/L</td><td>${r.lq || r.eq ? '—' : fmt(r.points)}</td></tr>`).join('');
+  const items = Object.keys(ADRG).map(g => { const its = A.items.filter(i => i.g === g); if (!its.length) return '';
+    return `<fieldset class="adrg"><legend>${ADRG[g]}</legend>${its.map(i => i.auto
+      ? `<div class="chk ${i.ok ? 'ok' : 'bad'}">${ic(i.ok ? 'tamam' : 'kapat')}<span>${esc(i.text)}${!i.ok && i.why ? `<small>${esc(i.why)}</small>` : ''}<small class="muted">Sistem kontrolü</small></span></div>`
+      : `<label class="chk${i.done ? ' ok' : ''}"><input type="checkbox" ${i.done ? 'checked' : ''} ${edit ? '' : 'disabled'} onchange="${fn}(${J(s.id)},'adrCheck',{items:{${J(i.id)}:this.checked}})"><span>${esc(i.text)}${(i.detail || []).map(([k, v]) => `<small><span>${esc(k)}</span> <b>${esc(v)}</b></small>`).join('')}${i.done && i.by ? `<small class="muted">${esc(i.by)} · ${fdt(i.t)}</small>` : ''}</span></label>`).join('')}</fieldset>`; }).join('');
+  return `<div class="sub adrcard ${A.ready ? 'ready' : 'block'}"><div class="card-h" style="margin-bottom:6px"><h3 style="margin:0" class="ih">${ic('sorun-uyari')}ADR uygunluk ve sevk öncesi kontrol listesi</h3><span class="tag ${A.ready ? 't-ok' : 't-adr'}">${A.doneCount}/${A.total}</span></div>
+    <p style="margin:4px 0" class="row"><b>${esc(A.modeText)}</b>${A.mode === 'TAM' || A.mode === 'MUAF' ? `<span>1.1.3.6 puanı:</span><b>${A.cat0 ? '—' : fmt(A.points)}</b>` : ''}${A.tunnel ? `<span>Tünel kodu:</span><b>${esc(A.tunnel)}</b>` : ''}</p>
+    <div class="tbl"><table class="adrt"><thead><tr><th>UN</th><th>Resmî taşıma adı</th><th>Sınıf / etiket</th><th>Muafiyet / kategori</th><th>Miktar</th><th>Puan</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${A.errors.map(e => `<div class="flash err">${ic('uyari')}${esc(e)}</div>`).join('')}${A.warnings.map(e => `<div class="note w">${ic('uyari')}${esc(e)}</div>`).join('')}${A.notes.map(e => `<div class="note">${esc(e)}</div>`).join('')}
+    <div class="adrgs">${items}</div>
+    <div class="flash ${A.ready ? 'ok' : 'warn'}" style="margin-top:10px">${A.ready ? ic('tamam') + 'Zorunlu ADR maddeleri tamam: araç sevke hazırlanabilir.' : ic('kilit') + 'Zorunlu maddeler tamamlanmadan araç “Sevke Hazır” durumuna geçemez.'}</div></div>`;
+}
+
+/* ---------- Faz 2: hazırlık alanı (staging) ---------- */
+const STG = YE.STAGE, unitStage = YE.unitStage;
+const zones = kinds => ((st.settings && st.settings.zones) || []).filter(z => z.active && (!kinds || kinds.includes(z.kind)));
+const zoneName = id => { const z = ((st.settings && st.settings.zones) || []).find(x => x.id === id); return z ? z.name : ''; };
+const zoneOpts = (kinds, sel, blank) => (blank ? `<option value="">${blank}</option>` : '') + zones(kinds).map(z => `<option value="${esc(z.id)}" ${z.id === sel ? 'selected' : ''}>${esc(z.name)}${z.adrAllowed ? ' · ADR' : ''}</option>`).join('');
+function stageCounts(s) {
+  const c = {}; s.units.forEach(u => { const k = unitStage(u); c[k] = (c[k] || 0) + 1; });
+  return `<div class="stgc">${Object.keys(STG).filter(k => c[k]).map(k => `<span class="tag stg-${k}">${STG[k]}: ${c[k]}</span>`).join('')}</div>`;
+}
+function stagingPanel(s) {
+  const qs = s.units.filter(u => u.quarantine && !u.removed), ms = s.units.filter(u => (u.misScans || []).length);
+  const edit = !isDone(s);
+  return `<div class="sub" style="margin:14px 0"><h3 style="margin-top:0" class="ih">${ic('konum')}Rampa ve hazırlık alanı</h3>
+    <div class="grid g3"><div><label>Rampa</label><select id="stgDock" ${edit ? '' : 'disabled'}>${zoneOpts(['RAMPA'], s.dockId, '— seçilmedi —')}</select></div>
+    <div><label>Hazırlık alanı</label><select id="stgArea" ${edit ? '' : 'disabled'}>${zoneOpts(['HAZIRLIK'], s.stagingId, '— seçilmedi —')}</select></div>
+    <div style="display:flex;align-items:flex-end">${edit ? `<button class="btn sm" onclick="officeAct(${J(s.id)},'setStaging',{dock:$('#stgDock').value,staging:$('#stgArea').value})">Kaydet</button>` : ''}</div></div>
+    ${stageCounts(s)}
+    ${qs.map(u => `<div class="aprow2"><div><b>${esc(u.code)}</b> · ${esc(prod(u.pid).name)} · <span class="tag t-adr">Karantina: ${esc(SEL.quarantine[u.quarantine.reason])}</span><br><small>${esc(u.quarantine.by)} · ${fdt(u.quarantine.t)}${u.quarantine.note ? ' · ' + esc(u.quarantine.note) : ''}</small>${u.quarantine.url ? ` <a href="#" onclick="event.preventDefault();viewPhoto(${J(u.quarantine.url)},'Karantina fotoğrafı')">Fotoğraf</a>` : ''}</div>
+      <div class="row"><button class="btn sm" onclick="releaseUnit(${J(s.id)},${J(u.code)},'return')">Serbest bırak (yeniden okutulur)</button><button class="btn sm" onclick="releaseUnit(${J(s.id)},${J(u.code)},'remove')">Sevkiyattan çıkar</button></div></div>`).join('')}
+    ${ms.length ? `<div class="flash err" style="margin-top:10px">${ic('uyari')}Yanlış araca okutma: ${ms.map(u => esc(u.code) + ' → ' + u.misScans.map(m => esc(m.plate) + ' (' + fdt(m.t) + ', ' + esc(m.by) + ')').join(', ')).join('; ')}</div>` : ''}</div>`;
+}
+function releaseUnit(id, code, decision) {
+  const note = prompt(decision === 'remove' ? `${code} sevkiyattan çıkarılsın. Açıklama:` : `${code} karantinadan çıksın. Açıklama:`, '');
+  if (note === null) return;
+  officeAct(id, 'release', { code, decision, note });
+}
+function stageModal(id) {
+  const s = byId(id); if (!s) return;
+  const us = live(s).filter(u => !u.loaded);
+  openModal(`<div class="card-h"><h2>${ic('konum')}Toplama, hazırlık alanı ve karantina</h2><button class="btn" onclick="closeModal()">Kapat</button></div>
+    <p class="muted">Birimi seçin ya da barkodunu okutun. Başka sevkiyata rezerve bir birim okutulursa işlem engellenir ve o sevkiyata uyarı yazılır.</p>
+    <div class="grid g2"><div><label>Birim (SSCC / kod)</label><input id="sgCode" list="sgList" placeholder="Barkodu okutun"><datalist id="sgList">${us.map(u => `<option value="${esc(u.sscc || u.code)}">${esc(u.code)} · ${esc(prod(u.pid).name)} · ${STG[unitStage(u)]}</option>`).join('')}</datalist></div>
+    <div><label>Alan</label><select id="sgZone">${zoneOpts(['HAZIRLIK', 'RAMPA'], s.stagingId || s.dockId)}</select></div></div>
+    <div class="row" style="margin-top:10px"><button class="btn" onclick="stageDo(${J(id)},'pick')">Toplanıyor olarak işaretle</button><button class="btn accent" onclick="stageDo(${J(id)},'stage')">Alana al</button></div>
+    <h3 style="margin:18px 0 6px">Yükleme öncesi karantina</h3>
+    <div class="grid g2"><div><label>Neden</label><select id="sgReason">${Object.entries(SEL.quarantine).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></div><div><label>Açıklama</label><input id="sgNote" maxlength="300"></div></div>
+    <div class="row" style="margin-top:10px"><button class="btn" onclick="pickPhoto(d=>{ui.tmp.qphoto=d;toast('Fotoğraf eklendi.')})">${ic('kamera')}Fotoğraf (isteğe bağlı)</button><button class="btn warn" onclick="stageDo(${J(id)},'quarantine')">${ic('uyari')}Karantinaya al</button></div>`);
+}
+async function stageDo(id, action) {
+  const code = $('#sgCode').value.trim(); if (!code) return toast('Birimi seçin ya da okutun.');
+  const data = action === 'quarantine' ? { code, reason: $('#sgReason').value, note: $('#sgNote').value, photo: ui.tmp.qphoto } : { code, zone: $('#sgZone').value };
+  await act(id, action, data); if (action === 'quarantine') ui.tmp.qphoto = null;
+  closeModal(); render();
+}
+// Ofis · Hazırlık bölümü: alan tanımları, birimlerin anlık durumu, uyarılar
+function stagingPage() {
+  if (!ui.stgBusy && (!ui.stg || ui.stg.v !== st.version)) { ui.stgBusy = true; api('GET', '/api/staging').then(r => { ui.stg = Object.assign(r, { v: st.version }); }).catch(() => {}).finally(() => { ui.stgBusy = false; if (ui.tab === 'ofis' && ui.osec === 'hazir') render(); }); }
+  const d = ui.stg; if (!d) return `<div class="card empty">Yükleniyor…</div>`;
+  const f = ui.stgF || (ui.stgF = { zone: '', stage: '', q: '' });
+  const rows = d.units.filter(r => (!f.zone || r.zone === f.zone) && (!f.stage || r.stage === f.stage) && (!f.q || [r.code, r.sscc, r.plate, r.order, r.product].join(' ').toLocaleUpperCase('tr').includes(f.q.toLocaleUpperCase('tr'))));
+  return `<div class="card"><div class="card-h"><h2>${ic('konum')}Hazırlık ve sevkiyat stoku</h2><span class="muted">${d.units.length} birim · sevkiyata rezerve</span></div>
+    <div class="stgk">${Object.keys(STG).filter(k => k !== 'CIKARILDI').map(k => `<button type="button" class="kpi ${f.stage === k ? 'on' : ''}" onclick="ui.stgF.stage=ui.stgF.stage==='${k}'?'':'${k}';render()"><small>${STG[k]}</small><b${k === 'KARANTINA' && d.summary[k] ? ' class="bad"' : ''}>${d.summary[k] || 0}</b></button>`).join('')}</div>
+    ${d.alerts.length ? `<div class="sub" style="margin-top:12px;border-left:4px solid var(--err)"><h3 style="margin-top:0">${ic('uyari')}Yanlış araca okutma uyarıları</h3>${d.alerts.slice(0, 20).map(a => `<div class="aprow2"><span><b>${esc(a.sscc || a.code)}</b> ${esc(a.reservedPlate)} sevkiyatına rezerve; <b>${esc(a.plate)}</b> aracında okutuldu (${esc(a.where)}) · ${esc(a.by)}</span><small>${fdt(a.t)}</small></div>`).join('')}</div>` : ''}
+    <div class="grid g3" style="margin-top:14px"><div><label>Alan</label><select onchange="ui.stgF.zone=this.value;render()"><option value="">Tümü</option>${d.zones.map(z => `<option value="${esc(z.id)}" ${f.zone === z.id ? 'selected' : ''}>${esc(z.name)}</option>`).join('')}</select></div>
+    <div><label>Durum</label><select onchange="ui.stgF.stage=this.value;render()"><option value="">Tümü</option>${Object.entries(STG).map(([k, v]) => `<option value="${k}" ${f.stage === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <div><label>Ara (SSCC, plaka, sipariş)</label><input value="${esc(f.q)}" onchange="ui.stgF.q=this.value;render()"></div></div>
+    <div class="tbl" style="margin-top:10px"><table><thead><tr><th>Birim / SSCC</th><th>Ürün</th><th>Sevkiyat (rezerve)</th><th>Alan</th><th>Durum</th></tr></thead><tbody>
+    ${rows.slice(0, 300).map(r => `<tr class="rowlink" onclick="detail(${J(r.shipId)})"><td><b>${esc(r.code)}</b>${r.sscc ? '<br><small>' + esc(r.sscc) + '</small>' : ''}</td><td>${esc(r.product)}${r.adr ? ' <span class="tag t-adr">ADR ' + esc(r.adr) + '</span>' : ''}</td><td>${esc(r.plate)} · ${esc(r.order)}<br><small>${STATUS[r.shipStatus]}</small></td><td>${esc(zoneName(r.zone) || '—')}</td><td><span class="tag stg-${r.stage}">${STG[r.stage]}</span>${r.misScans.length ? ' ' + ic('uyari') : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Kayıt yok.</td></tr>'}
+    </tbody></table></div>${rows.length > 300 ? `<p class="muted">İlk 300 kayıt gösteriliyor; filtreyi daraltın.</p>` : ''}</div>
+  <div class="card"><div class="card-h"><h2>${ic('roller')}Depo, rampa ve hazırlık alanları</h2><button class="btn sm" onclick="zoneModal()">${ic('arti')}Alan ekle</button></div>
+    <div class="tbl"><table><thead><tr><th>Ad</th><th>Tür</th><th>Doluluk</th><th>ADR'ye uygun</th><th>Durum</th><th></th></tr></thead><tbody>
+    ${d.zones.map(z => `<tr><td><b>${esc(z.name)}</b></td><td>${esc(SEL.zoneKind[z.kind])}</td><td>${z.count}${z.capacity ? ' / ' + z.capacity : ''}${z.capacity && z.count > z.capacity ? ' ' + ic('uyari') : ''}</td><td>${z.adrAllowed ? 'Evet' : 'Hayır'}</td><td>${z.active ? 'Aktif' : 'Pasif'}</td><td><button class="btn sm ghost" onclick="zoneModal(${J(z.id)})">Düzenle</button></td></tr>`).join('')}
+    </tbody></table></div><p class="muted" style="margin-bottom:0">YOYO tam kapsamlı WMS değildir: raf adresi ve stok sayımı tutulmaz; yalnızca sevkiyata ayrılmış birimlerin depo çıkışındaki yeri ve durumu izlenir.</p></div>`;
+}
+function zoneModal(id) {
+  const z = id ? ui.stg.zones.find(x => x.id === id) : { kind: 'HAZIRLIK', name: '', capacity: '', adrAllowed: false, active: true };
+  openModal(`<div class="card-h"><h2>${id ? 'Alanı düzenle' : 'Yeni alan'}</h2><button class="btn" onclick="closeModal()">Kapat</button></div>
+    <form onsubmit="event.preventDefault();saveZone(${J(id || '')},this)"><div class="grid g2">
+    <div><label>Ad</label><input name="name" maxlength="40" value="${esc(z.name)}" required></div>
+    <div><label>Tür</label><select name="kind">${Object.entries(SEL.zoneKind).map(([k, v]) => `<option value="${k}" ${z.kind === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+    <div><label>Kapasite (birim; boş: sınırsız)</label><input name="capacity" type="number" min="1" value="${esc(z.capacity == null ? '' : z.capacity)}"></div>
+    <div style="display:flex;flex-direction:column;gap:8px;justify-content:flex-end"><label class="chk"><input type="checkbox" name="adrAllowed" ${z.adrAllowed ? 'checked' : ''}><span>Tehlikeli madde (ADR) bekletilebilir</span></label><label class="chk"><input type="checkbox" name="active" ${z.active ? 'checked' : ''}><span>Aktif</span></label></div></div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn cta">Kaydet</button></div></form>`);
+}
+async function saveZone(id, f) {
+  try { const r = await api('POST', '/api/zones', { id: id || undefined, name: f.name.value, kind: f.kind.value, capacity: f.capacity.value, adrAllowed: f.adrAllowed.checked, active: f.active.checked });
+    if (r.errors) return toast(r.errors.join(' ')); closeModal(); toast('Alan kaydedildi.'); ui.stg = null; await refresh(); } catch (e) {}
 }
 
 /* ---------- fotoğraf ve kamera ---------- */
@@ -696,7 +885,7 @@ function scanForm(fn) {
 
 /* =================== OFİS =================== */
 const firstPid = () => (st.products.find(p => !p.inactive) || st.products[0]).id;
-const blankDraft = () => ({ plate: '', vtype: 'tir', loaderId: (st.users.find(u => u.role === 'yuklemeci' && u.active) || {}).id, seal: '', tare: '', info: { priority: 'NORMAL', apptType: 'CANLI', loadSide: 'ARKA' }, orders: [{ no: '', customer: '', lines: [{ pid: firstPid(), qty: 1 }] }] });
+const blankDraft = () => ({ plate: '', vtype: 'tir', loaderId: (st.users.find(u => u.role === 'yuklemeci' && u.active) || {}).id, seal: '', sealType: 'PLASTIK', forkliftIds: st.users.filter(u => u.role === 'forklift' && u.active).map(u => u.id), tare: '', info: { priority: 'NORMAL', apptType: 'CANLI', loadSide: 'ARKA' }, orders: [{ no: '', customer: '', lines: [{ pid: firstPid(), qty: 1 }] }] });
 /* ---- araç ataması ek bilgileri (WMS alanları) ----
    path: bilgi nesnesinin JS yolu (ör. 'ui.draft.info'); rr: seçim/kutucuk değişince çağrılan yeniden çizim */
 const todayTR = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
@@ -773,24 +962,25 @@ function fieldInfo(s) {
   const rows = infoRows(s, f => f.field && f.k !== 'instructions'), ins = (s.info || {}).instructions;
   if (!rows.length && !ins) return '';
   return `${ins ? `<div class="flash warn" style="margin:12px 0 0;white-space:pre-line">${ic('talimat')} Yükleme talimatı: ${esc(ins)}</div>` : ''}
-  ${rows.length ? `<details class="isec" ${ui.open && ui.open.field === false ? '' : 'open'} ontoggle="(ui.open=ui.open||{}).field=this.open"><summary><b>Araç ve randevu bilgileri</b><span class="muted">${rows.length} bilgi</span></summary>${kvList(rows)}</details>` : ''}`;
+  ${rows.length ? `<details class="isec" ${ui.open && ui.open.field === false ? '' : 'open'} ontoggle="(ui.open=ui.open||{}).field=this.open"><summary><b>Araç ve randevu bilgileri</b><span class="muted">${rows.length} bilgi</span></summary>${kvList(rows.map(([k, v]) => [k, v]))}</details>` : ''}`;
 }
 function vOffice() {
   if (!ui.draft) ui.draft = blankDraft();
   const d = ui.draft, list = [...st.shipments].reverse(), loaders = st.users.filter(u => u.role === 'yuklemeci' && u.active);
-  const sec = ['op', 'urun', 'ayar'].includes(ui.osec) ? ui.osec : 'op';
-  const nav = `<nav class="osub" aria-label="Ofis bölümleri">${[['op', 'kamyon', 'Operasyon'], ['urun', 'palet', 'Ürünler'], ['ayar', 'roller', 'Ayarlar']].map(([k, i, t]) => `<button type="button" class="${k === sec ? 'on' : ''}"${k === sec ? ' aria-current="page"' : ''} onclick="ui.osec='${k}';render();scrollTo({top:0})">${ic(i)}<span>${t}</span></button>`).join('')}</nav>`;
+  const sec = ['op', 'hazir', 'urun', 'ayar'].includes(ui.osec) ? ui.osec : 'op';
+  const nav = `<nav class="osub" aria-label="Ofis bölümleri">${[['op', 'kamyon', 'Operasyon'], ['hazir', 'konum', 'Hazırlık'], ['urun', 'palet', 'Ürünler'], ['ayar', 'roller', 'Ayarlar']].map(([k, i, t]) => `<button type="button" class="${k === sec ? 'on' : ''}"${k === sec ? ' aria-current="page"' : ''} onclick="ui.osec='${k}';render();scrollTo({top:0})">${ic(i)}<span>${t}</span></button>`).join('')}</nav>`;
   if (sec === 'urun') return nav + productsCard();
+  if (sec === 'hazir') return nav + stagingPage();
   if (sec === 'ayar') return nav + settingsCards();
-  return nav + `
+  return nav + approvalsCard() + traceCard() + `
   <div class="card">
     <div class="card-h"><h2>${ic('kamyon')}Araçlar ve Sevkiyatlar</h2><span class="muted"><i class="ldot" aria-hidden="true"></i>${st.shipments.length} kayıt · canlı</span></div>
     ${list.length ? `<div class="tbl"><table class="ship-tbl"><thead><tr><th>Plaka</th><th>Araç</th><th>Yüklemeci</th><th>Siparişler</th><th>Durum</th><th>İlerleme</th><th></th></tr></thead><tbody>
     ${list.map(s => { const L = live(s), n = L.length, sc = L.filter(u => u.scanned).length, ld = L.filter(u => u.loaded).length, prep = s.status === 'ATANDI' || s.status === 'HAZIR', oi = openIssues(s).length;
-      return `<tr data-sid="${esc(s.id)}" data-st="${s.status}" class="rowlink" onclick="if(!event.target.closest('button,a'))detail(${J(s.id)})"><td class="c-pl"><b>${esc(s.plate)}</b></td><td class="c-vt">${VT[s.vtype].name}</td><td class="c-ld">${esc(s.loader)}</td><td class="c-or">${s.orders.map(o => esc(o.no)).join(', ')}</td>
+      return `<tr data-sid="${esc(s.id)}" data-st="${s.status}" class="rowlink" onclick="if(!event.target.closest('button,a'))detail(${J(s.id)})"><td class="c-pl">${s.plate ? `<b>${esc(s.plate)}</b>` : `<span class="muted">Araç bekliyor</span>`}</td><td class="c-vt">${VT[s.vtype].name}</td><td class="c-ld">${esc(s.loader)}</td><td class="c-or">${s.orders.map(o => esc(o.no)).join(', ')}</td>
       <td class="c-st">${badge(s.status)}${oi ? ` <span class="tag t-adr" title="Ofis kararı bekliyor">${ic('uyari')} ${oi} sorun</span>` : ''}${s.errors ? ` <span class="tag t-fr">${s.errors} hata</span>` : ''}</td>
-      <td class="c-pr">${['YOLDA', 'BOS'].includes(s.status) ? (dv => `<small>Teslimat ${dv}/${s.orders.length}</small>${bar(dv, s.orders.length, true)}`)(s.orders.filter(o => o.delivered).length) : `<small>${prep ? 'Doğrulama' : 'Yükleme'} ${prep ? sc : ld}/${n}</small>${bar(prep ? sc : ld, n, isDone(s))}`}</td>
-      <td class="c-ac"><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button><button class="btn sm ghost" onclick="printLabels(${J(s.id)})">${ic('yazici')}Etiket</button>${s.status === 'SEVK' ? `<button class="btn sm" onclick="officeAct(${J(s.id)},'depart')">${ic('rota')}Yola çıktı</button>` : ''}${['SEVK', 'YOLDA'].includes(s.status) ? `<button class="btn sm" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Boşaltıldı · beklemeye al</button>` : ''}</div></td></tr>`; }).join('')}
+      <td class="c-pr">${s.status !== 'SEVK' && (YE.onRoad(s) || YE.isClosed(s)) && s.status !== 'IPTAL' ? (dv => `<small>Teslimat ${dv}/${s.orders.length}</small>${bar(dv, s.orders.length, true)}`)(s.orders.filter(o => o.delivered).length) : `<small>${prep ? 'Doğrulama' : 'Yükleme'} ${prep ? sc : ld}/${n}</small>${bar(prep ? sc : ld, n, isDone(s))}`}</td>
+      <td class="c-ac"><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button><button class="btn sm ghost" onclick="printLabels(${J(s.id)})">${ic('yazici')}Etiket</button>${s.status === 'SEVK' ? `<button class="btn sm" onclick="officeAct(${J(s.id)},'depart')">${ic('rota')}Yola çıktı</button>` : ''}${s.status === 'PLANLANDI' ? `<button class="btn sm cta" onclick="assignModal(${J(s.id)})">${ic('kamyon')}Araç ata</button>` : ''}${YE.onRoad(s) ? `<button class="btn sm" onclick="markEmpty(${J(s.id)})">${ic('bekliyor')}Boşaltıldı · beklemeye al</button>` : ''}</div></td></tr>`; }).join('')}
     </tbody></table></div>` : `<div class="empty">${ill('bos-arac-listesi', 220)}Henüz araç ataması yok.</div>`}
   </div>
 
@@ -802,6 +992,8 @@ function vOffice() {
       <div><label>Yüklemeci</label><select onchange="ui.draft.loaderId=this.value">${loaders.map(l => `<option value="${esc(l.id)}" ${d.loaderId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
       <div><label>Mühür numarası</label><input value="${esc(d.seal)}" oninput="ui.draft.seal=this.value" placeholder="MH-000000"></div>
       <div><label>Araç darası (kg)</label><input type="number" value="${esc(d.tare)}" oninput="ui.draft.tare=this.value" placeholder="${VT[d.vtype].tare}"></div>
+      <div><label>Mühür tipi</label><select onchange="ui.draft.sealType=this.value">${Object.entries(SEL.sealType).map(([k, v]) => `<option value="${k}" ${(d.sealType || 'PLASTIK') === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+      <div class="span2"><label>Forklift operatörleri</label>${forkliftPick(d.forkliftIds || [], 'ui.draft.forkliftIds')}</div>${facilitySelect()}
     </div>
     <h3 style="margin:18px 0 4px">Araç, sürücü ve belge bilgileri</h3>
     <p class="muted" style="margin:0 0 10px">Randevu, sürücü, e-İrsaliye, CMR ve ADR bilgileri. Hepsi isteğe bağlıdır; doldurulanlar doğrulanır. <b>Gizli</b> işaretli alanları yalnızca ofis görür.</p>
@@ -820,13 +1012,90 @@ function vOffice() {
     ${orderChecks(d.orders, d.info)}
     <div class="row" style="justify-content:space-between">
       <button class="btn" onclick="ui.draft.orders.push({no:'',customer:'',lines:[{pid:firstPid(),qty:1}]});render()">${ic('arti')}Sipariş ekle</button>
-      <div class="row"><button class="btn" onclick="previewDraft(this)">${ic('plan-ustten')}Yükleme planını önizle</button><button class="btn cta" onclick="createShipment(this)">Aracı ata</button></div>
+      <div class="row"><button class="btn" onclick="previewDraft(this)">${ic('plan-ustten')}Yükleme planını önizle</button><button class="btn" onclick="planShipment(this)" title="Araç, yüklemeci ve mühür sonra atanır">Yalnızca planla</button><button class="btn cta" onclick="createShipment(this)">Aracı ata</button></div>
     </div>
     ${ui.draftErr ? `<div class="flash err" style="margin-top:14px">${ui.draftErr.map(esc).join('<br>')}</div>` : ''}
-    ${ui.preview ? `<div class="sub" style="margin-top:14px">${planSummary(ui.preview.plan)}${planSVG({ vtype: ui.preview.vtype, units: [] }, ui.preview.plan)}</div>` : ''}
+    ${ui.preview ? `<div class="sub" style="margin-top:14px">${(ui.vtypeFor = ui.preview.vtype, planSummary(ui.preview.plan))}${ui.preview.adr ? `<div class="note${ui.preview.adr.errors.length ? ' w' : ''}">${ic('sorun-uyari')}ADR: ${esc(ui.preview.adr.modeText)}${ui.preview.adr.mode === 'TAM' || ui.preview.adr.mode === 'MUAF' ? ' · ' + fmt(ui.preview.adr.points) + ' puan' : ''}${ui.preview.adr.errors.concat(ui.preview.adr.warnings).map(x => '<br>' + esc(x)).join('')}</div>` : ''}${planSVG({ vtype: ui.preview.vtype, units: [] }, ui.preview.plan)}</div>` : ''}
   </div>
 
   `;
+}
+/* ---------- ofis: onay talepleri, izlenebilirlik, forklift, mühür / kantar / denetim geçmişi ---------- */
+function forkliftPick(sel, path) {
+  const fl = st.users.filter(u => u.role === 'forklift' && (u.active || sel.includes(u.id)));
+  if (!fl.length) return '<div class="muted" style="padding:10px 0">Forklift operatörü yok.</div>';
+  return `<div class="row chips">${fl.map(u => `<label class="row" style="margin:0;color:var(--ink)"><input type="checkbox" style="width:auto" ${sel.includes(u.id) ? 'checked' : ''} onchange="const a=${path}=(${path}||[]).filter(x=>x!==${J(u.id)});if(this.checked)a.push(${J(u.id)})"> ${esc(u.name)}</label>`).join('')}</div>`;
+}
+function approvalRow(a, withPlate) {
+  const own = a.requestedBy && a.requestedBy.id === st.me.id, P0 = a.payload || {};
+  const det = [P0.code && 'birim ' + P0.code, P0.otherPlate && 'ait olduğu araç ' + P0.otherPlate, P0.newSeal && `mühür ${P0.oldSeal} → ${P0.newSeal}`, P0.gross && `brüt ${fmt(P0.gross)} kg, net ${fmt(P0.net)} kg, sapma %${fmt(P0.diffPct * 100)}`, (P0.why || []).join(', '), P0.post && 'yolda yapıldı, sonradan onay'].filter(Boolean).join(' · ');
+  return `<div class="aprow2"><div><b>${esc(a.no)}</b> · ${esc(YE.APPROVAL[a.kind])}${withPlate ? ` · <a href="#" onclick="event.preventDefault();detail(${J(a.shipId)})">${esc(a.plate)}</a>` : ''}
+    <br><small>${esc(a.requestedBy.name)} (${esc(ROLE[a.requestedBy.role] || a.requestedBy.role)}) · ${fdt(a.requestedAt)}${a.reason ? ' · ' + esc(a.reason) : ''}</small>${det ? `<br><small class="muted">${esc(det)}</small>` : ''}
+    ${P0.photo && P0.photo.url ? `<br><a href="#" onclick="event.preventDefault();viewPhoto(${J(P0.photo.url)},'Talep fotoğrafı')">Fotoğrafı gör</a>` : ''}</div>
+    ${a.status === 'BEKLIYOR' ? (own ? '<small class="muted">Kendi talebiniz: başka bir ofis kullanıcısı karar verir.</small>' : `<div class="row" style="flex-wrap:nowrap"><button class="btn sm ok" onclick="decideReq(${J(a.id)},'approve')">Onayla</button><button class="btn sm" onclick="decideReq(${J(a.id)},'reject')">Reddet</button></div>`)
+      : `<small>${esc(YE.APPROVAL_STATUS[a.status])}${a.decidedBy ? ' · ' + esc(a.decidedBy.name) + ' · ' + fdt(a.decidedAt) : ''}${a.decisionNote ? ' · ' + esc(a.decisionNote) : ''}</small>`}</div>`;
+}
+function approvalsCard() {
+  const pa = YE.pendingApprovals(st.approvals), done = (st.approvals || []).filter(a => a.status !== 'BEKLIYOR').slice(-8).reverse();
+  if (!pa.length && !done.length) return '';
+  return `<div class="card"${pa.length ? ' style="border-left:4px solid var(--warn)"' : ''}><div class="card-h"><h2>${ic('tamam')}Onay Talepleri</h2><span class="muted">${pa.length ? pa.length + ' bekliyor' : 'bekleyen yok'}</span></div>
+    ${pa.map(a => approvalRow(a, true)).join('') || '<p class="muted" style="margin:0">Bekleyen talep yok.</p>'}
+    ${done.length ? `<details style="margin-top:10px"><summary class="muted">Son kararlar (${done.length})</summary>${done.map(a => approvalRow(a, true)).join('')}</details>` : ''}</div>`;
+}
+async function decideReq(aid, decision) {
+  const a = (st.approvals || []).find(x => x.id === aid); if (!a) return;
+  const note = prompt(decision === 'approve' ? `${a.no} · ${YE.APPROVAL[a.kind]} onaylanacak. Not (isteğe bağlı):` : `${a.no} reddedilecek. Ret gerekçesi (zorunlu):`, '');
+  if (note === null) return; if (decision === 'reject' && !note.trim()) return toast('Ret gerekçesi zorunlu.');
+  try { const r = await api('POST', `/api/approvals/${aid}/decide`, { decision, note }); if (r.errors) { toast(r.errors.join(' ')); return; } const f = r.flash || {}; toast(f.msg || 'Tamam'); feedback(f.type === 'err' ? 'err' : 'ok'); await refresh(); if (!$('#modal').hidden && $('#modal').dataset.sid === a.shipId) detail(a.shipId); } catch (e) {}
+}
+// SSCC / birim izlenebilirlik: içerik → sipariş → müşteri → araç / sefer → personel → mühür → teslim → sorunlar
+function traceCard() {
+  return `<div class="card"><div class="card-h"><h2>${ic('barkod-okut')}Birim / SSCC Sorgula</h2></div>
+    <form class="scan" onsubmit="event.preventDefault();traceUI(this.q.value)"><input name="q" placeholder="SSCC, GS1-128 etiketi ya da birim kodu" autocapitalize="characters"><button type="button" class="btn" onclick="camScan(c=>traceUI(c))" aria-label="Kamerayla okut">${ic('kamera-kanit')}</button><button class="btn cta">Sorgula</button></form></div>`;
+}
+async function traceUI(code) {
+  if (!norm(code)) return;
+  let r; try { r = await api('GET', '/api/trace?code=' + encodeURIComponent(code)); } catch (e) { return; }
+  if (r.errors) { toast(r.errors.join(' ')); feedback('err'); return; }
+  const kv = (rows) => `<table class="kv"><tbody>${rows.filter(x => x[1] != null && x[1] !== '').map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')}</tbody></table>`;
+  openModal(`<div class="card-h"><h2>${esc(r.key)} · izlenebilirlik</h2><button class="btn" onclick="closeModal()">Kapat</button></div>
+  ${r.results.map(x => { const u = x.unit, o = x.order, sh = x.shipment, p = x.product;
+    const issues = [...(u.issueClosed || []).map(i => `${ISSUE[i.type] || i.type} · ${esc(i.who)} · karar: ${i.decision === 'remove' ? 'araçtan çıkarıldı' : 'devam'}${i.dnote ? ' · ' + esc(i.dnote) : ''}`), u.issue && `${ISSUE[u.issue.type] || u.issue.type} · ${esc(u.issue.who)} · ofis kararı bekliyor`, u.removed && `Araçtan çıkarıldı: ${esc(u.removed.reason)}`, ...(u.unscans || []).map(z => `Okutma geri alındı (${esc(z.by)}, onay ${esc(z.approvedBy)})`)].filter(Boolean);
+    return `<div class="grid g2"><div class="sub"><h3 style="margin-top:0">İçerik</h3>${kv([['Ürün', esc(p.name) + (p.sku ? ` <small class="muted">${esc(p.sku)}</small>` : '')], ['GTIN', esc(u.gtin || '')], ['Lot', esc(u.lot || '')], ['SKT', esc(u.expiry || '')], ['Seri no', esc(u.serial || '')], ['İçerik', u.content ? fmt(u.content) + ' ' + (p.packType ? esc(SEL.packType[p.packType] || p.packType) : 'adet') : ''], ['SSCC', u.sscc ? `<span class="mono">${esc(ssccText(u.sscc))}</span>` : ''], ['Ağırlık / hacim', `${fmt(p.kg)} kg · ${fm3(p.volumeM3)}`]])}</div>
+      <div class="sub"><h3 style="margin-top:0">Sipariş ve teslim</h3>${kv([['Sipariş', esc(o.no) + (o.line != null ? ` · ${o.line + 1}. satır` : '')], ['Müşteri', esc(o.customer)], ['Teslim noktası', esc(o.shipToName || '')], ['Şehir', esc(o.city || '')], ['Teslim', o.delivered ? `${ic('tamam')} ${fdt(o.delivered.t)} · ${esc(o.delivered.who)}` : '<span class="muted">Teslim edilmedi</span>']])}</div>
+      <div class="sub"><h3 style="margin-top:0">Araç ve sefer</h3>${kv([['Plaka', `<b>${esc(sh.plate)}</b> ${badge(sh.status)}`], ['Sefer', esc(sh.trip)], ['Şoför', esc(sh.driver || '')], ['Mühür', sh.seal ? esc(sh.seal) + (sh.sealState ? ' · ' + esc(sealStateText(sh.sealState)) : '') : esc(sealStateText(sh.sealState) || '')], ['Kantar', sh.weigh ? `${fmt(sh.weigh.gross)} kg${sh.weigh.diffPct != null ? ' · sapma %' + fmt(sh.weigh.diffPct * 100) : ''}` : '']])}</div>
+      <div class="sub"><h3 style="margin-top:0">Personel</h3>${kv([['Okutan', u.scannedBy ? `${esc(u.scannedBy.name)} · ${fdt(u.scanned)}` : (u.scanned ? fdt(u.scanned) : '—')], ['Yükleyen', u.loadedBy ? `${esc(u.loadedBy.name)} · ${fdt(u.loaded)}` : (u.loaded ? fdt(u.loaded) : '—')], ['Yüklemeci', esc(sh.loader)], ['Forklift', esc((sh.forklifts || []).join(', '))]])}</div></div>
+      <div class="sub" style="margin-top:10px"><h3 style="margin-top:0">Hasar / eksik kayıtları</h3>${issues.length ? issues.map(i => `<div>${ic('uyari')} ${i}</div>`).join('') : '<span class="muted">Kayıt yok.</span>'}</div>
+      ${x.events.length ? `<h3 style="margin:14px 0 6px">Olaylar</h3><div class="log">${[...x.events].reverse().map(l => `<div><time>${fdt(l.t)}</time><span class="${l.type}"><b>${esc(l.who)}:</b> ${esc(l.msg)}</span></div>`).join('')}</div>` : ''}`; }).join('<hr>')}`);
+}
+const SEAL_STATE = { ATANDI: 'Henüz takılmadı', TAKILI: 'Takılı · araç kapalı', ACIK: 'Teslim için açıldı', KIRIK: 'Sorunlu / değişim bekliyor' };
+const sealStateText = k => SEAL_STATE[k] || k || '';
+const fm3 = v => v ? (+v).toLocaleString(LOC, { maximumFractionDigits: 3 }) + ' m³' : '—';
+function sealPanel(s) {
+  const ev = s.sealEvents || [];
+  return `<div class="sub"><h3 style="margin-top:0">Mühür · ${esc(SEL.sealType[s.sealType] || s.sealType || '')}</h3>
+    <p style="margin:0 0 8px"><b>${esc(s.seal)}</b> · ${esc(sealStateText(s.sealState))}</p>
+    ${s.sealIncident ? `<div class="flash err" style="margin:0 0 8px">${ic('uyari')} Teslimde mühür sorunu: ${esc(YE.SEAL_EVENT[s.sealIncident.event])} · okunan ${esc(s.sealIncident.read)}, kayıtlı ${esc(s.sealIncident.expected)} · ${esc(s.sealIncident.who)} · ${fdt(s.sealIncident.t)}${s.sealIncident.note ? ' · ' + esc(s.sealIncident.note) : ''}</div>` : ''}
+    ${ev.length ? `<table class="kv"><tbody>${ev.map(e => `<tr><td>${fdt(e.t)}</td><td><b>${esc(YE.SEAL_EVENT[e.event] || e.event)}</b> · ${esc(e.seal_number || '')}${e.prev_number ? ' (önceki ' + esc(e.prev_number) + ')' : ''}<br><small>${esc(e.actor_name || '')}${e.approved_by ? ' · onay ' + esc(e.approved_by) : ''}${e.location ? ' · ' + esc(e.location) : ''}${e.reason ? ' · ' + esc(e.reason) : ''}</small>${e.photo_url ? ` · <a href="#" onclick="event.preventDefault();viewPhoto(${J(e.photo_url)},'Mühür')">foto</a>` : ''}</td></tr>`).join('')}</tbody></table>` : '<span class="muted">Olay yok.</span>'}</div>`;
+}
+function weighText(w) {
+  if (!w) return '—';
+  const g = w.gross ?? w.kg, exp = w.expectedNet != null ? `net ${fmt(w.net)} kg · beklenen net ${fmt(w.expectedNet)} · fark ${w.diffKg >= 0 ? '+' : ''}${fmt(w.diffKg)} kg (%${fmt(w.diffPct * 100)})` : `beklenen ${fmt(w.expected)} · sapma ${w.diff >= 0 ? '+' : ''}${fmt(w.diff * 100)}%`;
+  return `${fmt(g)} kg brüt · ${exp}${w.tareSource === 'TARTIM' ? ' · dara tartıldı' : ''}${w.source === 'integrated' ? ' · kantar cihazı' : w.source ? ' · elle' : ''}${w.ticketNo ? ' · fiş ' + esc(w.ticketNo) : ''}${w.approvalNo ? ` · onay ${esc(w.approvalNo)} (${esc(w.approvedBy)})` : ''}${w.note ? '<br><small>Not: ' + esc(w.note) + '</small>' : ''}`;
+}
+async function auditUI(type, id, title) {
+  let r; try { r = await api('GET', `/api/audit?entity_type=${encodeURIComponent(type)}${id ? '&entity_id=' + encodeURIComponent(id) : ''}&limit=300`); } catch (e) { return; }
+  const back = type === 'shipment' && id ? `detail(${J(id)})` : 'closeModal()';
+  openModal(`<div class="card-h"><h2>${esc(title)} · denetim izi</h2><button class="btn" onclick="${back}">Kapat</button></div>
+    <p class="muted" style="margin-top:0">Kayıtlar değiştirilemez; her kayıt bir öncekinin özetine (hash) bağlıdır. Sunucu zamanı esas alınır.</p>
+    <div class="log">${(r.rows || []).map(x => `<div><time>${fdt(x.t)}</time><span><b>${esc(x.actor_name || 'Sistem')}</b> · ${esc(x.action)}${x.reason ? ' · ' + esc(x.reason) : ''}${x.op_id ? ' <small class="muted">· işlem ' + esc(String(x.op_id).slice(0, 8)) + '</small>' : ''}${x.client_ts ? ' <small class="muted">· cihaz ' + fdt(x.client_ts) + '</small>' : ''}
+      <details><summary class="muted">Değişen alanlar</summary><pre class="mono" style="white-space:pre-wrap;font-size:12px">${esc(JSON.stringify({ önce: x.old_values, sonra: x.new_values }, null, 1).slice(0, 4000))}</pre></details></span></div>`).join('') || '<span class="muted">Kayıt yok.</span>'}</div>`);
+}
+function forkliftModal(id) {
+  const s = byId(id); ui.tmp.fl = [...(s.forkliftIds || [])];
+  openModal(`<div class="card-h"><h2>${esc(s.plate)} · forklift ataması</h2><button class="btn" onclick="detail(${J(id)})">Vazgeç</button></div>
+    <p class="muted" style="margin-top:0">Forklift operatörü yalnızca atandığı araçların yükleme planını görür ve yerleştirme yapabilir.</p>
+    ${forkliftPick(ui.tmp.fl, 'ui.tmp.fl')}<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn cta" onclick="officeAct(${J(id)},'setForklift',{ids:ui.tmp.fl}).then(()=>detail(${J(id)}))">Kaydet</button></div>`);
 }
 function productsCard() {
   return `  <div class="card">
@@ -845,21 +1114,33 @@ function settingsCards() {
 
   <div class="card">
     <div class="card-h"><h2>${ic('roller')}Personel ve Erişim</h2></div>
-    <div class="tbl"><table><thead><tr><th>Ad</th><th>Rol</th><th>Durum</th><th></th></tr></thead><tbody>
-    ${st.users.map(u => `<tr><td>${esc(u.name)}</td><td>${ROLE[u.role]}</td><td>${u.active ? '<span class="badge b-SEVK">Aktif</span>' : '<span class="badge b-off">Pasif</span>'}</td>
-      <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="resetPin(${J(u.id)},${J(u.name)})">PIN değiştir</button>
-      ${u.id !== st.me.id ? `<button class="btn sm" onclick="setActive(${J(u.id)},${!u.active})">${u.active ? 'Pasifleştir' : 'Aktifleştir'}</button><button class="btn sm ghost" onclick="delUser(${J(u.id)},${J(u.name)})">Sil</button>` : ''}</div></td></tr>`).join('')}
+    <p class="muted" style="margin-top:0">PIN değişince ya da personel pasifleştirilince açık oturumları hemen kapanır. Müşteri temsilcisi yalnızca yetkili olduğu müşterilerin işlerini görür; liste boşsa kısıt yoktur.</p>
+    <div class="tbl"><table><thead><tr><th>Ad</th><th>Rol</th><th>Durum</th><th>Açık oturum</th><th></th></tr></thead><tbody>
+    ${st.users.map(u => `<tr><td>${esc(u.name)}${u.role === 'mt' ? `<br><small class="muted">${(u.customers || []).length ? esc(u.customers.join(', ')) : 'Kısıtsız (tüm müşteriler)'}</small>` : ''}</td><td>${ROLE[u.role]}${u.role === 'ofis' && (u.facilities || []).length ? `<br><small class="muted">${esc(u.facilities.join(', '))}</small>` : ''}</td><td>${u.active ? '<span class="badge b-SEVK">Aktif</span>' : '<span class="badge b-off">Pasif</span>'}</td><td>${u.sessions || 0}</td>
+      <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="resetPin(${J(u.id)},${J(u.name)})">PIN değiştir</button>${u.role === 'mt' ? `<button class="btn sm" onclick="editCustomers(${J(u.id)})">Müşteriler</button>` : ''}${u.role === 'ofis' && multiFac() ? `<button class="btn sm" onclick="editFacilities(${J(u.id)})">Tesisler</button>` : ''}
+      ${u.id !== st.me.id ? `${u.sessions ? `<button class="btn sm" onclick="revokeUser(${J(u.id)},${J(u.name)})">Oturumları kapat</button>` : ''}<button class="btn sm" onclick="setActive(${J(u.id)},${!u.active})">${u.active ? 'Pasifleştir' : 'Aktifleştir'}</button><button class="btn sm ghost" onclick="delUser(${J(u.id)},${J(u.name)})">Sil</button>` : ''}</div></td></tr>`).join('')}
     </tbody></table></div>
     <form class="grid g4" style="margin-top:12px" onsubmit="event.preventDefault();addUser(this)">
       <div><label>Ad soyad</label><input name="name" required></div>
-      <div><label>Rol</label><select name="role"><option value="yuklemeci">Yüklemeci</option><option value="forklift">Forklift Operatörü</option><option value="sofor">Şoför</option><option value="ofis">Ofis</option><option value="mt">Müşteri Temsilcisi</option></select></div>
+      <div><label>Rol</label><select name="role" onchange="this.form.querySelector('[data-cust]').hidden=this.value!=='mt'"><option value="yuklemeci">Yüklemeci</option><option value="forklift">Forklift Operatörü</option><option value="sofor">Şoför</option><option value="ofis">Ofis</option><option value="mt">Müşteri Temsilcisi</option></select></div>
       <div><label>PIN (4–8 rakam)</label><input name="pin" inputmode="numeric" pattern="\\d{4,8}" required></div>
       <div style="display:flex;align-items:flex-end"><button class="btn cta">${ic('arti')}Personel ekle</button></div>
+      <div class="span4" data-cust hidden><label>Yetkili müşteriler (her satıra bir müşteri; boş bırakılırsa kısıt yok)</label><textarea name="customers" rows="3"></textarea></div>
     </form>
   </div>
 
+  ${faz3Settings()}
+
+  <div class="card"><div class="card-h"><h2>${ic('kantar')}Kantar Toleransı</h2></div>
+    <p class="muted" style="margin-top:0">Gerçek net yük ile beklenen yük arasındaki fark bu yüzdeyi aşarsa, araç azami ağırlığı ya da aks sınırı aşılırsa kantar sonucu ofis onayına gider.</p>
+    <form class="row" onsubmit="event.preventDefault();saveTol(this)"><label class="row" style="margin:0">± % <input name="tol" type="number" step="0.1" min="0.5" max="10" style="width:90px" value="${esc(st.settings && st.settings.weighTolPct != null ? st.settings.weighTolPct : TOL * 100)}"></label><button class="btn cta">Kaydet</button></form></div>
+
+  <div class="card"><div class="card-h"><h2>${ic('kilit')}Denetim İzi</h2></div>
+    <p class="muted" style="margin-top:0">Her işlem (kim, ne zaman, hangi cihazdan, eski ve yeni değer, gerekçe) değiştirilemez bir kayda yazılır. Kayıtlar birbirine özet (hash) zinciriyle bağlıdır; zincir bozulursa doğrulama uyarır.</p>
+    <div class="row"><button class="btn" onclick="verifyAudit(this)">Zinciri doğrula</button><button class="btn" onclick="auditUI('user','', 'Personel')">Personel kayıtları</button><button class="btn" onclick="auditUI('session','', 'Oturumlar')">Giriş ve oturumlar</button><button class="btn" onclick="auditUI('approval','', 'Onay kararları')">Onay kararları</button><button class="btn" onclick="auditUI('settings','', 'Ayarlar')">Ayarlar</button></div><div id="auditRes" style="margin-top:10px"></div></div>
+
   <div class="card"><div class="card-h"><h2>${ic('excel-ice-aktar')}Veri</h2></div>
-    <p class="muted" style="margin-top:0">Kayıtlar ve fotoğraf kanıtları sunucunun kalıcı deposunda (bulutta PostgreSQL, yerel kurulumda <code>data</code> klasörü) tutulur. İstediğiniz an tüm kayıtların bir kopyasını indirebilirsiniz.</p>
+    <p class="muted" style="margin-top:0">Kayıtlar ve fotoğraflar sunucunun kalıcı deposunda (bulutta PostgreSQL, yerel kurulumda <code>data</code> klasörü) tutulur. İstediğiniz an tüm kayıtların bir kopyasını indirebilirsiniz.</p>
     <div class="row"><button class="btn cta" onclick="exportExcel()">${ic('excel-ice-aktar')}Excel'e aktar</button><a class="btn" href="/api/export" download>${ic('indir')}Tam yedek (JSON)</a></div>
   </div>`;
 }
@@ -884,7 +1165,7 @@ async function saveGs1(f) {
 }
 async function previewDraft(btn) { return busy(btn, previewNow); }
 async function previewNow() {
-  try { const r = await api('POST', '/api/preview', ui.draft); ui.preview = { plan: r.plan, vtype: ui.draft.vtype }; ui.draftErr = null; render(); } catch (e) {}
+  try { const r = await api('POST', '/api/preview', ui.draft); ui.preview = { plan: r.plan, vtype: ui.draft.vtype, adr: r.adr }; ui.draftErr = null; render(); } catch (e) {}
 }
 async function createShipment(btn) { return busy(btn, createNow); }
 async function createNow() {
@@ -917,16 +1198,24 @@ function productModal(id, keep) {
   openModal(`<div class="card-h"><h2>${ex ? esc(ex.name) + ' · ürün kartı' : 'Yeni ürün kartı'}</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
   ${used ? `<p class="muted" style="margin-top:0">Bu ürün ${used} araçta kullanılıyor. Ölçü ve istif değişiklikleri yalnızca yüklemesi başlamamış araçların planını etkiler.</p>` : ''}
   <form onsubmit="event.preventDefault();saveProduct()">
-  ${Object.entries(PRODUCT_GROUPS).map(([g, name]) => { const fs = PRODUCT_FIELDS.filter(x => x.g === g && (!x.when || x.when(c))), key = 'p:' + g;
+  ${Object.entries(PRODUCT_GROUPS).map(([g, name]) => { const fs = PRODUCT_FIELDS.filter(x => x.g === g && !x.hide && (!x.when || x.when(c))), key = 'p:' + g;
     const n = fs.filter(x => c[x.k] != null && c[x.k] !== false && c[x.k] !== '').length, open = ui.open[key] ?? (['kimlik', 'olcu', 'istif'].includes(g) || (n > 0 && g !== 'kimlik'));
     return `<details class="isec" ${open ? 'open' : ''} ontoggle="ui.open[${J(key)}]=this.open"><summary><b>${esc(name)}</b><span class="muted">${n ? `${n} alan dolu` : 'isteğe bağlı'}</span></summary>
       <div class="grid g4">${fs.map(x => `<div${wideF(x) || x.k === 'name' ? ' class="span2"' : ''}>${infoInput(x.req ? Object.assign({}, x, { l: x.l + ' *' }) : x, f[x.k], 'ui.tmp.pf', `productModal(${J(id)},true)`)}</div>`).join('')}</div></details>`; }).join('')}
   ${palletQty(c) ? `<p class="muted">Tam palet: ${c.casesPerLayer} koli × ${c.layersPerPallet} kat = <b>${fmt(palletQty(c))} ${c.unitsPerCase ? 'adet' : 'koli'}</b></p>` : ''}
+  ${unitConvHTML(c)}
   ${chk.errors.length || chk.warnings.length ? `<div class="flash ${chk.errors.length ? 'err' : 'warn'}">${[...chk.errors.map(esc), ...chk.warnings.map(w => ic('uyari') + esc(w))].join('<br>')}</div>` : ''}
   <div id="pfErr"></div>
   <div class="row" style="justify-content:space-between;margin-top:12px"><small class="muted">* zorunlu. Uyarılar kaydı engellemez.${used ? ' Araç kayıtlarında kullanılan ürün silinemez; Pasif işaretleyin.' : ''}</small><div class="row">${ex ? `<button type="button" class="btn ghost" ${used ? 'disabled' : ''} onclick="delProduct(${J(ex.id)})">Ürünü sil</button>` : ''}<button class="btn cta">${ex ? 'Kaydet' : 'Ürünü ekle'}</button></div></div>
   </form>`);
   if (keep) m.scrollTop = top;
+}
+// Hacim ve birim dönüşüm tablosu (adet / koli / kat / palet)
+function unitConvHTML(c) {
+  const v = YE.volumeM3(c), t = YE.unitConv(c) || {}, rows = Object.entries(t).filter(([k, x]) => x && k !== 'ADET');
+  if (!v && !rows.length) return '';
+  const L = { ADET: 'Adet', KOLI: 'Koli', KAT: 'Kat', PALET: 'Palet' };
+  return `<div class="sub" style="margin-top:8px"><b>Hacim:</b> ${fm3(v)}${rows.length ? `<table class="kv" style="margin-top:6px"><tbody>${rows.map(([k, x]) => `<tr><td>1 ${esc(L[k] || k)}</td><td>${fmt(x)} ${c.unitsPerCase ? 'adet' : 'birim'}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
 }
 async function saveProduct() {
   const f = ui.tmp.pf; if (!f) return;
@@ -937,8 +1226,29 @@ async function saveProduct() {
   } catch (e) {}
 }
 async function addUser(f) {
-  try { const r = await api('POST', '/api/users', { name: f.name.value, role: f.role.value, pin: f.pin.value });
+  try { const r = await api('POST', '/api/users', { name: f.name.value, role: f.role.value, pin: f.pin.value, customers: f.role.value === 'mt' ? f.customers.value : undefined });
     if (r.errors) return toast(r.errors.join(' ')); toast('Personel eklendi'); await refresh(); } catch (e) {}
+}
+async function revokeUser(id, name) {
+  if (!confirm(`${name} kullanıcısının tüm açık oturumları kapatılsın mı? Cihazlarında yeniden PIN ile giriş yapması gerekecek.`)) return;
+  try { const r = await api('POST', `/api/users/${id}/revoke`, {}); toast(r.errors ? r.errors.join(' ') : `${name}: oturumlar kapatıldı.`); await refresh(); } catch (e) {}
+}
+async function editCustomers(id) {
+  const u = st.users.find(x => x.id === id); if (!u) return;
+  openModal(`<div class="card-h"><h2>${esc(u.name)} · yetkili müşteriler</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
+    <p class="muted" style="margin-top:0">Her satıra bir müşteri adı yazın (iş kaydındaki müşteri adıyla aynı). Liste boşsa müşteri temsilcisi tüm temsilci işlerini görür.</p>
+    <form onsubmit="event.preventDefault();saveCustomers(${J(id)},this)"><textarea name="c" rows="6">${esc((u.customers || []).join('\n'))}</textarea>
+    <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn cta">Kaydet</button></div></form>`);
+}
+async function saveCustomers(id, f) {
+  try { const r = await api('POST', '/api/users/' + id, { customers: f.c.value }); if (r.errors) return toast(r.errors.join(' ')); closeModal(); toast('Müşteri yetkileri güncellendi.'); await refresh(); } catch (e) {}
+}
+async function saveTol(f) {
+  try { const r = await api('POST', '/api/settings/weigh', { tolPct: f.tol.value }); if (r.errors) return toast(r.errors.join(' ')); toast('Kantar toleransı kaydedildi.'); await refresh(); } catch (e) {}
+}
+async function verifyAudit(btn) {
+  return busy(btn, async () => { try { const r = await api('GET', '/api/audit/verify');
+    $('#auditRes').innerHTML = r.ok ? `<div class="flash ok">${ic('tamam')} Zincir sağlam: ${fmt(r.count)} kayıt doğrulandı.</div>` : `<div class="flash err">${ic('uyari')} Zincir bozuk (kayıt no ${esc(r.brokenAt)}): ${esc(r.why || 'kayıt değiştirilmiş ya da silinmiş')}</div>`; } catch (e) {} });
 }
 async function resetPin(id, name) {
   const pin = prompt(`${name} için yeni PIN (4–8 rakam):`); if (!pin) return;
@@ -951,9 +1261,12 @@ async function setActive(id, active) {
 async function delReq(url) {
   try { const r = await api('DELETE', url); if (r.errors) { toast('⚠ ' + r.errors.join(' ')); feedback('err'); return false; } toast('✓ Silindi.'); await refresh(); return true; } catch (e) { return false; }
 }
+// Sevkiyat silme: yalnızca yükleme başlamadan / iptalden sonra; gerekçe zorunlu. Kayıt arşive taşınır; denetim izi, mühür olayları ve fotoğraflar korunur.
 async function delShipment(id, plate) {
-  if (!confirm(`${plate} kaydı ve olay geçmişi silinsin mi? Bu işlem geri alınamaz.`)) return;
-  if (await delReq('/api/shipments/' + id)) closeModal();
+  const reason = prompt(`${plate} kaydı listeden kaldırılıp arşive taşınacak. Denetim izi, mühür olayları ve fotoğraflar korunur. Silme gerekçesi:`);
+  if (reason == null) return;
+  if (reason.trim().length < 5) { toast('⚠ Silme gerekçesini yazın (en az 5 karakter).'); return; }
+  if (await delReq('/api/shipments/' + id + '?reason=' + encodeURIComponent(reason.trim()))) closeModal();
 }
 function delUser(id, name) {
   if (confirm(`${name} personel listesinden silinsin mi? Giriş yapamaz; geçmiş kayıtlarda adı kalır. Bu işlem geri alınamaz.\n(Geçici olarak durdurmak için “Pasifleştir” kullanın.)`)) delReq('/api/users/' + id);
@@ -964,9 +1277,13 @@ async function delProduct(id) {
 }
 function detail(id) {
   const s = byId(id); if (!s) return;
-  const p = s.plan || makePlan(s.units, st.products, s.vtype);
-  openModal(`<div class="card-h"><div><h2>${esc(s.plate)} · ${VT[s.vtype].name}</h2><small>${esc(s.loader)} · Mühür ${esc(s.seal)} · Dara ${fmt(s.tare)} kg</small></div><div class="row">${badge(s.status)}<button class="btn" onclick="closeModal()">Kapat</button></div></div>
-  ${stepper(s)}${issuePanel(s)}${officeTools(s)}${dispatchPanel(s)}
+  const p = s.plan || makePlan(s.units, st.products, s.vtype, s.orders, { access: (s.info || {}).loadSide, tare: s.tare });
+  ui.vtypeFor = s.vtype;
+  const aps = (st.approvals || []).filter(a => a.shipId === s.id), fls = (s.forkliftIds || []).map(i => (st.users.find(u => u.id === i) || {}).name).filter(Boolean);
+  $('#modal').dataset.sid = s.id;
+  openModal(`<div class="card-h"><div><h2>${s.plate ? esc(s.plate) : 'Araç bekliyor'} · ${VT[s.vtype].name}</h2><small>${multiFac() ? esc(facName(s.facilityId)) + ' · ' : ''}${s.status === 'PLANLANDI' ? 'Planlandı · araç, yüklemeci ve mühür atanmadı' : `${esc(s.loader)} · Forklift: ${esc(fls.join(', ') || '—')} · Mühür ${esc(s.seal)} (${esc(sealStateText(s.sealState))}) · Dara ${fmt(s.tare)} kg`}</small></div><div class="row">${badge(s.status)}<button class="btn" onclick="closeModal()">Kapat</button></div></div>
+  ${lifeStepper(s)}${stepper(s)}${aps.some(a => a.status === 'BEKLIYOR') ? `<div class="sub" style="margin:14px 0;border-left:4px solid var(--warn)"><h3 style="margin-top:0">Onay bekleyen talepler</h3>${aps.filter(a => a.status === 'BEKLIYOR').map(a => approvalRow(a)).join('')}</div>` : ''}
+  ${s.weighPending ? `<div class="flash warn">${ic('uyari')} Kantar sonucu onay bekliyor: ${weighText(s.weighPending)}</div>` : ''}${issuePanel(s)}${officeTools(s)}${podPanel(s)}${dispatchPanel(s)}${stagingPanel(s)}${adrCard(s, true)}
   ${infoRows(s).length ? `<div class="sub" style="margin-bottom:14px"><h3 style="margin-top:0">Araç, sürücü ve belgeler</h3>${kvList(infoRows(s).map(([k, v, f]) => [k, v, f.priv ? ' ' + ic('kilit') : '']))}</div>` : ''}
   <div class="grid g2">
     <div class="sub"><h3>Siparişler</h3>${s.orders.map(o => { const rm = s.units.filter(u => u.order === o.no && u.removed).length;
@@ -974,18 +1291,19 @@ function detail(id) {
     <div class="sub"><h3>Zaman çizelgesi</h3><table><tbody>
       <tr><td>Atama</td><td>${fdt(s.times.created)}</td></tr><tr><td>Doğrulama tamam</td><td>${fdt(s.times.prepDone)}</td></tr>
       <tr><td>Yükleme başladı</td><td>${fdt(s.times.loadStart)}</td></tr><tr><td>Yükleme bitti</td><td>${fdt(s.times.loadDone)}</td></tr>
-      <tr><td>Kantar</td><td>${s.weigh ? `${fmt(s.weigh.kg)} kg (beklenen ${fmt(s.weigh.expected)} · sapma ${s.weigh.diff >= 0 ? '+' : ''}${fmt(s.weigh.diff * 100)}%)${s.weigh.note ? '<br><small>Not: ' + esc(s.weigh.note) + '</small>' : ''}` : '—'}</td></tr>
+      <tr><td>Kantar</td><td>${weighText(s.weigh)}${(s.weighRejected || []).map(w => `<br><small class="muted">Reddedilen tartım: ${fmt(w.gross)} kg · ${esc(w.rejectedBy)} · ${esc(w.rejectNote || '')}</small>`).join('')}</td></tr>
       <tr><td>Mühür</td><td>${s.sealCheck ? `${esc(s.sealCheck.no)} · ${fdt(s.sealCheck.t)}` : '—'}</td></tr>
-      ${s.times.departed ? `<tr><td>Yola çıkış</td><td>${fdt(s.times.departed)}</td></tr>` : ''}${s.times.emptied ? `<tr><td>Boşaltıldı · beklemede</td><td>${fdt(s.times.emptied)}</td></tr>` : ''}</tbody></table></div>
+      ${s.times.departed ? `<tr><td>Yola çıkış</td><td>${fdt(s.times.departed)}</td></tr>` : ''}${s.times.emptied ? `<tr><td>Boşaltıldı · beklemede</td><td>${fdt(s.times.emptied)}</td></tr>` : ''}${lifeTimes(s)}</tbody></table></div>
   </div>
+  <div class="grid g2" style="margin-top:14px">${sealPanel(s)}<div class="sub"><h3 style="margin-top:0">Onay talepleri</h3>${aps.length ? aps.slice().reverse().map(a => approvalRow(a)).join('') : '<span class="muted">Talep yok.</span>'}</div></div>
   <h3 style="margin:16px 0 8px" class="ih">${ic('plan-ustten')}${s.plan ? 'Yükleme planı' : 'Ön plan (“Yükler Burada” onayıyla kesinleşir)'}</h3>
   ${planSummary(p)}${planSVG(s, p, s.status === 'YUKLENIYOR' && s.plan ? (s.plan.seq[s.step] || {}).code : null)}
-  <h3 style="margin:16px 0 8px">Fotoğraf kanıtları</h3>
+  <h3 style="margin:16px 0 8px">Fotoğraf kayıtları</h3>
   <div class="photos">${allPhotos(s).map(photoTile).join('') || '<span class="muted">Henüz fotoğraf yok.</span>'}</div>
   <h3 style="margin:16px 0 8px">Olay kaydı</h3>
   <div class="log">${[...s.log].reverse().map(l => `<div><time>${fdt(l.t)}</time><span class="${l.type}"><b>${esc(l.who)}:</b> ${esc(l.msg)}</span></div>`).join('')}</div>
   <div class="row" style="margin-top:16px;justify-content:space-between">
-    <button class="btn" onclick="delShipment(${J(s.id)},${J(s.plate)})">Kaydı sil</button>
+    <div class="row">${['PLANLANDI', 'ATANDI', 'HAZIR', 'IPTAL'].includes(s.status) && !s.units.some(x => x.loaded) ? `<button class="btn" onclick="delShipment(${J(s.id)},${J(s.plate || s.id)})">Kaydı sil</button>` : ''}<button class="btn ghost" onclick="auditUI('shipment',${J(s.id)},${J(s.plate)})">Denetim izi</button></div>
     <div class="row"><button class="btn" onclick="deliveryReport(${J(s.id)})">${ic('rapor-pdf')}${isDone(s) ? 'Teslim raporu (PDF)' : 'Taslak rapor (PDF)'}</button>
     <button class="btn" onclick="printLabels(${J(s.id)},'zpl')">${ic('yazici')}ZPL indir</button>
     <button class="btn cta" onclick="printLabels(${J(s.id)})">${ic('barkod-okut')}Barkod etiketlerini yazdır</button></div></div>`);
@@ -1002,8 +1320,10 @@ function issuePanel(s) {
     ${rm.length ? `<p class="muted" style="margin:10px 0 0">Çıkarılan birimler: ${rm.map(u => `<b>${esc(u.code)}</b> (${esc(u.removed.reason)})`).join(', ')}</p>` : ''}</div>`;
 }
 function officeTools(s) {
-  if (['ATANDI', 'HAZIR'].includes(s.status)) return `<div class="row" style="margin:10px 0"><button class="btn sm" onclick="editShipment(${J(s.id)})">Araç bilgilerini düzenle</button></div>`;
-  if (s.status === 'YUKLENIYOR') return `<div class="row" style="margin:10px 0"><button class="btn sm" onclick="resetLoading(${J(s.id)},${J(s.plate)})">Yüklemeyi geri al (araç değişikliği vb.)</button></div>`;
+  const fl = !isDone(s) ? `<button class="btn sm" onclick="forkliftModal(${J(s.id)})">Forklift ata</button>` : '';
+  if (s.status === 'PLANLANDI') return `<div class="row" style="margin:10px 0">${planTools(s)}</div>`;
+  if (['ATANDI', 'HAZIR'].includes(s.status)) return `<div class="row" style="margin:10px 0"><button class="btn sm" onclick="editShipment(${J(s.id)})">Araç bilgilerini düzenle</button>${fl}${planTools(s)}</div>`;
+  if (s.status === 'YUKLENIYOR') return `<div class="row" style="margin:10px 0"><button class="btn sm" onclick="resetLoading(${J(s.id)},${J(s.plate)})">Yüklemeyi geri al (araç değişikliği vb.)</button>${fl}${planTools(s)}</div>`;
   return '';
 }
 async function officeAct(id, action, data) {
@@ -1020,7 +1340,7 @@ function resetLoading(id, plate) {
 }
 function editShipment(id, keep) {
   const s = byId(id), loaders = st.users.filter(u => u.role === 'yuklemeci' && u.active);
-  if (!keep || !ui.tmp.ed || ui.tmp.ed.id !== id) ui.tmp.ed = { id, plate: s.plate, vtype: s.vtype, loaderId: s.loaderId, seal: s.seal, tare: s.tare,
+  if (!keep || !ui.tmp.ed || ui.tmp.ed.id !== id) ui.tmp.ed = { id, plate: s.plate, vtype: s.vtype, loaderId: s.loaderId, seal: s.seal, sealType: s.sealType, tare: s.tare,
     info: JSON.parse(JSON.stringify(s.info || {})), orderInfo: Object.fromEntries(s.orders.map(o => [o.no, Object.assign(Object.fromEntries(ORDER_FIELDS.filter(f => o[f.k] != null).map(f => [f.k, o[f.k]])),
       { lines: o.lines.map(l => Object.fromEntries(LINE_FIELDS.filter(f => l[f.k] != null).map(f => [f.k, l[f.k]]))) })])) };
   const e = ui.tmp.ed, m = $('#modal'), top = m.scrollTop;
@@ -1032,6 +1352,7 @@ function editShipment(id, keep) {
     <div><label>Yüklemeci</label><select onchange="ui.tmp.ed.loaderId=this.value">${loaders.map(l => `<option value="${esc(l.id)}" ${e.loaderId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
     <div><label>Mühür numarası</label><input value="${esc(e.seal)}" oninput="ui.tmp.ed.seal=this.value" required></div>
     <div><label>Araç darası (kg)</label><input type="number" value="${esc(e.tare)}" oninput="ui.tmp.ed.tare=this.value"></div>
+    <div><label>Mühür tipi</label><select onchange="ui.tmp.ed.sealType=this.value">${Object.entries(SEL.sealType).map(([k, v]) => `<option value="${k}" ${e.sealType === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
   </div>
   <h3 style="margin:16px 0 8px">Araç, sürücü ve belge bilgileri</h3>
   ${infoSections(e.info, 'ui.tmp.ed.info', `editShipment(${J(id)},true)`, { plate: e.plate !== s.plate ? e.plate : '', seal: e.seal, adr: draftAdr(s.orders) })}
@@ -1044,7 +1365,7 @@ function editShipment(id, keep) {
 }
 async function saveEdit(id) {
   const e = ui.tmp.ed; if (!e || e.id !== id) return;
-  const r = await officeAct(id, 'edit', { plate: e.plate, vtype: e.vtype, loaderId: e.loaderId, seal: e.seal, tare: e.tare, info: e.info, orderInfo: e.orderInfo });
+  const r = await officeAct(id, 'edit', { plate: e.plate, vtype: e.vtype, loaderId: e.loaderId, seal: e.seal, sealType: e.sealType, tare: e.tare, info: e.info, orderInfo: e.orderInfo, reason: e.seal !== byId(id).seal ? 'Ofis mühür numarasını değiştirdi' : undefined });
   if (r && r.type === 'err') return; ui.tmp.ed = null; detail(id);
 }
 // Saha: sorun bildir (code verilmezse birim seçtirilir)
@@ -1066,6 +1387,83 @@ async function sendIssue(id, f) {
   if (fl.type === 'err') return toast(fl.msg);
   ui.tmp.iphoto = null; closeModal(); toast(fl.msg); await refresh();
 }
+/* ---------- saha talepleri (ofis onayına giden işlemler) ----------
+   Yanlış okutmayı geri alma, plan dışı yükleme, yükleme iptali, fazla yük, mühür değişimi.
+   Talep eden kendi talebini onaylayamaz; onay yalnızca ofisten, başka bir kişiden gelir. */
+const REQ = {
+  reqUnscan: { t: 'Okutmayı geri al', kind: 'GERI_OKUTMA', why: 'Neden geri alınıyor?', ph: 'ör. yanlış palet okutuldu' },
+  reqDeviation: { t: 'Plan dışı yükleme iste', kind: 'PLAN_DISI', why: 'Neden plan dışına çıkılıyor?', ph: 'ör. sıradaki palet erişilemiyor' },
+  reqCancel: { t: 'Yükleme iptali iste', kind: 'YUKLEME_IPTAL', why: 'İptal gerekçesi', ph: 'ör. araç arızalandı, araç değişecek' },
+  reqExtra: { t: 'Fazla yük bildir', kind: 'FAZLA_YUK', why: 'Açıklama', ph: 'ör. hazırlık alanında bu araca ait olmayan palet' },
+  reqSeal: { t: 'Mühür değişimi iste', kind: 'MUHUR_DEGISIM', why: 'Değişim nedeni', ph: 'ör. mühür takılırken kırıldı' }
+};
+function reqModal(id, action, code) {
+  const s = byId(id), R = REQ[action]; ui.tmp.rphoto = null;
+  let pick = '';
+  if (action === 'reqUnscan') pick = `<label>Birim</label><select name="code">${live(s).filter(u => u.scanned && !u.loaded).map(u => `<option value="${esc(u.code)}" ${u.code === code ? 'selected' : ''}>${esc(u.code)} · ${esc(prod(u.pid).name)}</option>`).join('')}</select>`;
+  if (action === 'reqDeviation') pick = `<label>Öne alınacak birim</label><select name="code">${(s.plan ? s.plan.seq.slice(s.step + 1) : []).map(x => `<option value="${esc(x.code)}" ${x.code === code ? 'selected' : ''}>${esc(x.code)} · ${esc(x.name)}</option>`).join('')}</select>`;
+  if (action === 'reqExtra') pick = `<label>Fazla birimin barkodu</label><input name="code" autocapitalize="characters" required>`;
+  if (action === 'reqSeal') pick = `<label>Yeni mühür numarası</label><input name="newSeal" autocapitalize="characters" required>
+    <label style="margin-top:10px">Mühür tipi</label><select name="sealType">${Object.entries(SEL.sealType).map(([k, v]) => `<option value="${k}" ${k === s.sealType ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+    <label style="margin-top:10px">Eski mührün durumu</label><select name="event"><option value="KIRIK">${esc(YE.SEAL_EVENT.KIRIK)}</option><option value="UYUSMAZ">${esc(YE.SEAL_EVENT.UYUSMAZ)}</option></select>`;
+  const needPhoto = action === 'reqSeal';
+  openModal(`<div class="card-h"><h2>${esc(R.t)} · ${esc(s.plate)}</h2><button class="btn" onclick="closeModal()">Vazgeç</button></div>
+  <p class="muted" style="margin-top:0">Talep ofise gider. Ofis onaylayana kadar araç bir sonraki aşamaya geçemez.</p>
+  <form onsubmit="event.preventDefault();sendReq(${J(id)},${J(action)},this)">${pick}
+    <label style="margin-top:10px">${esc(R.why)}</label><input name="reason" placeholder="${esc(R.ph)}" required maxlength="300">
+    ${action === 'reqExtra' || needPhoto ? `<div class="row" style="margin-top:12px"><button type="button" class="btn sm" onclick="pickPhoto(d=>{ui.tmp.rphoto=d;document.getElementById('rph').textContent='Fotoğraf eklendi'})">${ic('kamera')} Fotoğraf${needPhoto ? ' (zorunlu)' : ''}</button><small id="rph" class="muted"></small></div>` : ''}
+    <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn cta">Ofise gönder</button></div>
+  </form>`);
+}
+async function sendReq(id, action, f) {
+  const v = n => f[n] ? f[n].value : undefined;
+  const data = Object.assign({ reason: v('reason'), code: v('code'), newSeal: v('newSeal'), sealType: v('sealType'), event: v('event'), photo: ui.tmp.rphoto }, opMeta(byId(id)));
+  const r = await api('POST', `/api/shipments/${id}/${action}`, data).catch(() => null);
+  if (!r) return; const fl = r.flash || {}; feedback(fl.type === 'err' ? 'err' : 'ok');
+  if (fl.type === 'err') return toast(fl.msg);
+  ui.tmp.rphoto = null; closeModal(); ui.flash = Object.assign({ id }, fl); await refresh();
+}
+async function withdrawReq(aid) {
+  if (!confirm('Talep geri çekilsin mi?')) return;
+  const r = await api('POST', `/api/approvals/${aid}/withdraw`, {}).catch(() => null);
+  if (r) { if (r.errors) toast(r.errors.join(' ')); else if (r.flash) toast(r.flash.msg); await refresh(); }
+}
+// Saha ekranı: bu araçta ofis onayı bekleyen talepler
+function approvalBanner(s) {
+  const pa = YE.pendingApprovals(st.approvals, s.id); if (!pa.length) return '';
+  const canW = a => a.requestedBy && a.requestedBy.id === st.me.id && !['KANTAR_SAPMA', 'EKSIK_YUK'].includes(a.kind) && !(a.payload && a.payload.post);
+  return `<div class="flash warn wait">${ill('sorun-bekliyor', 112)}<div>${ic('bekliyor')} <b>Ofis onayı bekleniyor</b>${pa.map(a => `<div class="aprow"><b>${esc(a.no)}</b> · ${esc(YE.APPROVAL[a.kind])}${a.reason ? ' · ' + esc(a.reason) : ''} <small class="muted">(${esc(a.requestedBy.name)})</small>${canW(a) ? ` <button class="btn sm ghost" onclick="withdrawReq(${J(a.id)})">Geri çek</button>` : ''}</div>`).join('')}</div></div>`;
+}
+// Kantar formu: brüt, ölçülen dara (isteğe bağlı), kaynak (elle / kantar cihazı), aks ağırlıkları; anlık sapma hesabı
+function weighForm(s) {
+  const t = ui.tmp, nAx = ((YE.AXLE[s.vtype] || {}).names || []), tol = st.settings && st.settings.weighTolPct != null ? st.settings.weighTolPct : TOL * 100;
+  const c = YE.weighCalc(s, st.products, { gross: t.wkg, tare: t.wtare, axles: t.wax }, tol), has = +t.wkg > 0;
+  const why = has ? [c.overTol && `net sapma %${fmt(c.diffPct * 100)} (tolerans ±%${fmt(tol)})`, c.overGross && `brüt ${fmt(c.gross)} kg > azami ${fmt(c.maxGross)} kg`, c.overPayload && `net ${fmt(c.net)} kg > azami yük ${fmt(c.maxPayload)} kg`, c.axleOver.length && 'aks sınırı aşılıyor'].filter(Boolean) : [];
+  const integ = t.wsrc === 'integrated';
+  return `<div class="grid g3">
+    <div><label>Kantar brüt ağırlık (kg)</label><input type="number" inputmode="numeric" value="${esc(t.wkg || '')}" oninput="ui.tmp.wkg=this.value;wcalc()"></div>
+    <div><label>Ölçülen dara (kg, isteğe bağlı)</label><input type="number" inputmode="numeric" placeholder="Kart: ${fmt(s.tare)} kg" value="${esc(t.wtare || '')}" oninput="ui.tmp.wtare=this.value;wcalc()"></div>
+    <div><label>Sonucun kaynağı</label><select onchange="ui.tmp.wsrc=this.value;render()"><option value="manual">Elle giriş (fiş fotoğrafı)</option><option value="integrated" ${integ ? 'selected' : ''}>Kantar cihazı</option></select></div>
+    <div><label>Kantar fiş no${integ ? '' : ' (varsa)'}</label><input value="${esc(t.wticket || '')}" oninput="ui.tmp.wticket=this.value" maxlength="40"></div>
+    ${integ ? `<div><label>Kantar kimliği</label><input value="${esc(t.wscale || '')}" oninput="ui.tmp.wscale=this.value" maxlength="40"></div>` : ''}
+    ${nAx.map((n, i) => `<div><label>${esc(n)} (kg, ölçüldüyse)</label><input type="number" inputmode="numeric" value="${esc((t.wax || [])[i] || '')}" oninput="(ui.tmp.wax=ui.tmp.wax||[])[${i}]=this.value;wcalc()"></div>`).join('')}
+  </div>
+  <div id="wcalc">${weighSummary(c, has, why)}</div>
+  <label style="margin-top:10px">Açıklama${why.length ? ' (zorunlu: sonuç ofis onayına gider)' : ''}</label><input value="${esc(t.wnote || '')}" oninput="ui.tmp.wnote=this.value" maxlength="300">
+  ${photoPicker('wphoto', 'Kantar fişi fotoğrafı' + (integ ? ' (isteğe bağlı)' : ''), 'Kantar\n' + s.plate)}
+  <button class="btn primary lg" style="margin-top:14px" onclick="act(${J(s.id)},'weigh',{gross:ui.tmp.wkg,tare:ui.tmp.wtare||null,source:ui.tmp.wsrc||'manual',ticketNo:ui.tmp.wticket,scaleId:ui.tmp.wscale,axles:(ui.tmp.wax||[]).filter(Boolean),note:ui.tmp.wnote,photo:ui.tmp.wphoto})">${why.length ? 'Kaydet ve ofis onayına gönder' : 'Kantar sonucunu kaydet'}</button>`;
+}
+function weighSummary(c, has, why) {
+  const ax = c.axlesMeasured ? c.axlesMeasured.map((kg, i) => `${fmt(kg)} kg${c.axleOver.includes(i) ? ' ' + ic('uyari') : ''}`).join(' · ') : c.axles ? c.axles.map((a, i) => `${esc(a.name)} ~${fmt(a.kg)}${a.max ? '/' + fmt(a.max) : ''} kg${c.axleOver.includes(i) ? ' ' + ic('uyari') : ''}`).join(' · ') : '—';
+  return `<div class="grid g4" style="margin-top:10px"><div class="kpi"><small>Beklenen net yük</small><b>${fmt(c.expectedNet)} kg</b></div><div class="kpi"><small>Gerçek net (brüt − ${c.tareSource === 'TARTIM' ? 'ölçülen' : 'kart'} dara)</small><b>${has ? fmt(c.net) + ' kg' : '—'}</b></div>
+    <div class="kpi"><small>Fark</small><b class="${has && c.overTol ? 'bad' : ''}">${has ? (c.diffKg >= 0 ? '+' : '') + fmt(c.diffKg) + ' kg · %' + fmt(c.diffPct * 100) : '—'}</b></div><div class="kpi"><small>Azami yüklü ağırlık</small><b class="${c.overGross ? 'bad' : ''}">${c.maxGross ? fmt(c.maxGross) + ' kg' : '—'}</b></div></div>
+    <div class="muted" style="margin-top:6px;font-size:13px">Akslar${c.axlesMeasured ? ' (ölçülen)' : ' (plandan tahmin)'}: ${ax}</div>
+    ${why.length ? `<div class="flash warn" style="margin-top:8px">${ic('uyari')} Sınır dışı: ${esc(why.join(', '))}. Açıklama yazın; sonuç ofis onayına gidecek.</div>` : ''}`;
+}
+function wcalc() { const s = byId(ui.shipSel), el = document.getElementById('wcalc'); if (!s || !el) return; const t = ui.tmp, tol = st.settings && st.settings.weighTolPct != null ? st.settings.weighTolPct : TOL * 100;
+  const c = YE.weighCalc(s, st.products, { gross: t.wkg, tare: t.wtare, axles: t.wax }, tol), has = +t.wkg > 0;
+  const why = has ? [c.overTol && `net sapma %${fmt(c.diffPct * 100)} (tolerans ±%${fmt(tol)})`, c.overGross && `brüt ${fmt(c.gross)} kg > azami ${fmt(c.maxGross)} kg`, c.overPayload && `net ${fmt(c.net)} kg > azami yük ${fmt(c.maxPayload)} kg`, c.axleOver.length && 'aks sınırı aşılıyor'].filter(Boolean) : [];
+  el.innerHTML = weighSummary(c, has, why); }
 function issueBanner(s) {
   const oi = openIssues(s); if (!oi.length) return '';
   return `<div class="flash warn wait">${ill('sorun-bekliyor', 112)}<div>${ic('uyari')} Ofis kararı bekleniyor: ${oi.map(u => `<b>${esc(u.code)}</b> (${ISSUE[u.issue.type]})`).join(', ')}</div></div>`;
@@ -1164,8 +1562,8 @@ ${issues.map(i => `<tr><td>${esc(i.code)}</td><td>${esc(ISSUE[i.type])}${i.note 
 <td>${i.open ? '<span class="bad">Açık — karar bekliyor</span>' : esc(i.decision === 'remove' ? 'Araçtan çıkarıldı' : i.decision === 'ok' ? 'Giderildi, devam' : (i.decision || 'Kapatıldı'))}${i.by ? '<br><small>' + esc(i.by) + (i.at ? ' · ' + fdt(i.at) : '') + (i.dnote ? ' · ' + esc(i.dnote) : '') + '</small>' : ''}</td></tr>`).join('')}
 ${rm.filter(u => !issues.some(i => i.code === u.code)).map(u => `<tr><td>${esc(u.code)}</td><td>—</td><td>${esc(u.removed.who)}<br><small>${fdt(u.removed.t)}</small></td><td>Araçtan çıkarıldı: ${esc(u.removed.reason)}</td></tr>`).join('')}</tbody></table>` : ''}
 
-<h2>Fotoğraf kanıtları (${ph.length})</h2>
-<p style="margin:0 0 6px;font-size:10px">Her fotoğrafın SHA-256 parmak izi, yüklendiği anda sunucuda hesaplanmıştır. Aynı dosyanın parmak izi yeniden hesaplanıp bu değerle karşılaştırılarak fotoğrafın sonradan değiştirilmediği doğrulanabilir.</p>
+<h2>Fotoğraf kayıtları (${ph.length})</h2>
+<p style="margin:0 0 6px;font-size:10px">Her fotoğrafın SHA-256 bütünlük özeti, yüklendiği anda sunucuda hesaplanmıştır. Aynı dosyanın özeti yeniden hesaplanıp bu değerle karşılaştırılarak fotoğrafın sonradan değiştirilip değiştirilmediği teknik olarak doğrulanabilir.</p>
 <div class="photos">${ph.map(x => `<div class="ph${x.void ? ' void' : ''}"><img src="${esc(abs(x.url))}" alt="${esc(x.name)}"><div><b>${esc(x.name)}</b> · ${fdt(x.t)} · ${esc(x.who)}</div><div class="mono">SHA-256: ${esc(x.sha || '— (eski kayıt, hesaplanmamış)')}</div></div>`).join('') || '<p>Fotoğraf yok.</p>'}</div>
 
 <h2>Olay kaydı</h2><table class="log"><tbody>${s.log.map(l => `<tr><td>${fdt(l.t)}</td><td><b>${esc(l.who)}</b></td><td>${esc(l.msg)}</td></tr>`).join('')}</tbody></table>
@@ -1188,46 +1586,47 @@ function vLoader() {
   if (!mine.find(s => s.id === ui.shipSel)) { const a = mine.find(s => !isDone(s)) || mine[mine.length - 1]; ui.shipSel = a ? a.id : null; }
   const s = byId(ui.shipSel);
   return `<div class="grid g3 veh-pick" style="margin-bottom:16px">${[...mine].reverse().map(x => `<div class="list-item ${x.id === ui.shipSel ? 'sel' : ''}" data-sid="${esc(x.id)}" data-st="${x.status}" onclick="ui.shipSel=${J(x.id)};ui.flash=null;ui.tmp={};render()"><div><b>${esc(x.plate)}</b><br><small>${VT[x.vtype].name} · ${live(x).length} birim${openIssues(x).length ? ' · ' + ic('uyari') : ''}</small></div>${badge(x.status)}</div>`).join('') || `<div class="card empty" style="grid-column:1/-1">${ill('bos-arac-listesi')}Size atanmış araç yok. Ofis atama yaptığında burada görünecek.</div>`}</div>
-  ${s ? loaderFlow(s) : ''}`;
+  ${s ? loaderFlow(s) : ''}${traceCard()}`;
 }
 function loaderFlow(s) {
   const L = live(s), n = L.length; let body = '';
   if (s.status === 'ATANDI' || s.status === 'HAZIR') {
     const sc = L.filter(u => u.scanned).length, next = L.find(u => !u.scanned && !u.issue);
     body = `<h3>1 · Hazırlık alanı barkod doğrulama</h3><p class="muted" style="margin-top:4px">Hazırlık alanındaki tüm yüklerin barkodunu okutun. Tüm ürünler doğrulanmadan yükleme başlatılamaz.</p>
-    ${flashHTML(s)}${issueBanner(s)}${s.status === 'ATANDI' ? scanForm('prepScan') : ''}
-    <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b><div class="row">${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.sscc ? '(00)' + next.sscc : next.code)})">Demo: sıradaki barkodu okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)})">${ic('sorun-uyari')}Sorun bildir</button></div></div>${bar(sc, n, sc === n)}
+    ${flashHTML(s)}${approvalBanner(s)}${issueBanner(s)}${s.status === 'ATANDI' ? `<div class="row stgsel"><label for="zoneSel">Hazırlık alanı</label><select id="zoneSel" onchange="ui.zoneSel=this.value">${zoneOpts(['HAZIRLIK', 'RAMPA'], ui.zoneSel || s.stagingId, '— alan seçilmedi —')}</select><button class="btn sm" onclick="stageModal(${J(s.id)})">${ic('konum')}Toplama / alan / karantina</button></div>` + scanForm('prepScan') : ''}${stageCounts(s)}
+    <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${sc} / ${n} doğrulandı</b><div class="row">${st.demo && next ? `<button class="btn sm ghost" onclick="prepScan(${J(next.sscc ? '(00)' + next.sscc : next.code)})">Demo: sıradaki barkodu okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)})">${ic('sorun-uyari')}Sorun bildir</button>${sc ? `<button class="btn sm" onclick="reqModal(${J(s.id)},'reqUnscan')">Okutmayı geri al</button>` : ''}<button class="btn sm" onclick="reqModal(${J(s.id)},'reqExtra')">Fazla yük bildir</button></div></div>${bar(sc, n, sc === n)}
     ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no); return `<div class="sub" style="margin-top:12px"><b>${esc(o.no)}</b> · ${esc(o.customer)} <small>(${us.filter(u => u.scanned && !u.removed).length}/${us.filter(u => !u.removed).length})</small>${orderField(o)}
-      <div class="units">${us.map(u => `<span class="u ${u.removed ? 'rm' : u.issue ? 'iss' : u.scanned ? 'on' + (u.pending ? ' pend' : '') : ''}" title="${esc(prod(u.pid).name)}${u.sscc ? ' · SSCC ' + esc(u.sscc) : ''}${u.removed ? ' · çıkarıldı' : u.issue ? ' · ' + ISSUE[u.issue.type] : u.pending ? ' · gönderilmeyi bekliyor' : ''}">${u.removed ? ic('kapat') : u.issue ? ic('uyari') : u.pending ? ic('bekliyor') : u.scanned ? ic('tamam') : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
+      <div class="units">${us.map(u => `<span class="u ${u.removed ? 'rm' : u.issue || u.quarantine ? 'iss' : u.scanned ? 'on' + (u.pending ? ' pend' : '') : ''}" title="${esc(prod(u.pid).name)}${u.sscc ? ' · SSCC ' + esc(u.sscc) : ''} · ${STG[unitStage(u)]}${u.zone ? ' · ' + esc(zoneName(u.zone)) : ''}${u.issue ? ' · ' + ISSUE[u.issue.type] : u.pending ? ' · gönderilmeyi bekliyor' : ''}">${u.removed ? ic('kapat') : u.issue || u.quarantine ? ic('uyari') : u.pending ? ic('bekliyor') : u.scanned ? ic('tamam') : ''}${esc(u.code)}</span>`).join('')}</div></div>`; }).join('')}
+    <h3 style="margin:16px 0 8px" class="ih">${ic('plan-ustten')}Ön plan doğrulaması</h3>${(ui.vtypeFor = s.vtype, planChecks(makePlan(s.units, st.products, s.vtype, s.orders, { access: (s.info || {}).loadSide, tare: s.tare })))}
+    ${s.adrState ? `<details class="adrdet"><summary>ADR kontrol listesi (${s.adrState.doneCount}/${s.adrState.total})</summary>${adrCard(s)}</details>` : ''}
     <button class="btn accent lg" style="margin-top:16px" ${s.status === 'HAZIR' && !openIssues(s).length ? '' : 'disabled'} onclick="act(${J(s.id)},'start')">${ic('tamam')} Yükler Burada · yükleme planını başlat</button>`;
   } else if (s.status === 'YUKLENIYOR') {
     const ld = L.filter(u => u.loaded).length, pp = pendingPhoto(s), done = s.step >= s.plan.seq.length;
-    body = `<h3>2 · Yükleme planına göre yükleme</h3>${flashHTML(s)}${issueBanner(s)}${pp ? photoPrompt(s, pp) : ''}
+    body = `<h3>2 · Yükleme planına göre yükleme</h3>${flashHTML(s)}${approvalBanner(s)}${issueBanner(s)}${pp ? photoPrompt(s, pp) : ''}
     <div class="row" style="justify-content:space-between;margin:10px 0 6px"><b>${ld} / ${n} yerleştirildi</b><small>Forklift operatörü yönlendirmeyi kendi ekranında görür.</small></div>${bar(ld, n, done)}
-    <div style="margin-top:12px">${planSVG(s, s.plan, (s.plan.seq[s.step] || {}).code)}</div>
+    <div class="row" style="margin-top:8px"><button class="btn sm" onclick="reqModal(${J(s.id)},'reqDeviation')" ${done ? 'disabled' : ''}>Plan dışı yükleme iste</button><button class="btn sm" onclick="reqModal(${J(s.id)},'reqExtra')">Fazla yük bildir</button><button class="btn sm ghost" onclick="reqModal(${J(s.id)},'reqCancel')">Yükleme iptali iste</button></div>
+    <div style="margin-top:12px">${planSVG(s, s.plan, (s.plan.seq[s.step] || {}).code)}</div>${s.plan.validation ? `<details class="adrdet"><summary>Plan doğrulaması (fiziksel · ağırlık · erişim)</summary>${(ui.vtypeFor = s.vtype, planChecks(s.plan))}</details>` : ''}${s.adrState ? `<details class="adrdet"><summary>ADR kontrol listesi (${s.adrState.doneCount}/${s.adrState.total})</summary>${adrCard(s)}</details>` : ''}
     <div class="photos" style="margin-top:12px">${s.photos.map(photoTile).join('')}</div>
     <button class="btn ok lg" style="margin-top:16px" ${done && !pp ? '' : 'disabled'} onclick="act(${J(s.id)},'close')">Görevi kapat · araç kantara gidiyor</button>`;
   } else if (s.status === 'YUKLENDI') {
-    const exp = s.tare + L.reduce((a, u) => a + prod(u.pid).kg, 0);
-    body = `<h3>3 · Kantar</h3><p class="muted" style="margin-top:4px">Araç kantara çıktıktan sonra kantar fişindeki brüt ağırlığı girin ve fişin fotoğrafını çekin.</p>${flashHTML(s)}
-    <div class="grid g3"><div><label>Kantar brüt ağırlık (kg)</label><input type="number" inputmode="numeric" value="${esc(ui.tmp.wkg || '')}" oninput="ui.tmp.wkg=this.value"></div>
-    <div><label>Beklenen (dara + yük)</label><input disabled value="${fmt(exp)} kg"></div>
-    <div><label>Açıklama (±%${TOL * 100} üzeri sapmada zorunlu)</label><input value="${esc(ui.tmp.wnote || '')}" oninput="ui.tmp.wnote=this.value"></div></div>
-    ${photoPicker('wphoto', 'Kantar fotoğrafı', 'Kantar\n' + s.plate)}
-    <button class="btn primary lg" style="margin-top:14px" onclick="act(${J(s.id)},'weigh',{kg:ui.tmp.wkg,note:ui.tmp.wnote,photo:ui.tmp.wphoto})">Kantar sonucunu kaydet</button>`;
+    const wp = s.weighPending;
+    body = `<h3>3 · Kantar</h3><p class="muted" style="margin-top:4px">Araç kantara çıktıktan sonra fişteki brüt ağırlığı girin ve fişin fotoğrafını çekin. Sapma toleransı aşılırsa sonuç ofis onayına gider.</p>${flashHTML(s)}${approvalBanner(s)}
+    ${wp ? `<div class="sub"><b>Gönderilen tartım</b>: brüt ${fmt(wp.gross)} kg · net ${fmt(wp.net)} kg · fark %${fmt(wp.diffPct * 100)}${wp.ticketNo ? ' · fiş ' + esc(wp.ticketNo) : ''}</div>` : weighForm(s)}
+    ${(s.weighRejected || []).length ? `<div class="note w" style="margin-top:10px">${ic('uyari')} Ofis önceki tartımı reddetti: ${esc(s.weighRejected[s.weighRejected.length - 1].rejectNote || '')}. Aracı yeniden tartın.</div>` : ''}`;
   } else if (s.status === 'TARTILDI') {
-    body = `<h3>4 · Mühür</h3><p class="muted" style="margin-top:4px">Ofisin verdiği mührü takın, üzerindeki numarayı okutun veya girin ve takılı mührün fotoğrafını çekin.</p>${flashHTML(s)}
+    body = `<h3>4 · Mühür</h3><p class="muted" style="margin-top:4px">Ofisin verdiği mührü (${esc(SEL.sealType[s.sealType] || 'mühür')}) takın, üzerindeki numarayı okutun veya girin ve takılı mührün fotoğrafını çekin.</p>${flashHTML(s)}${approvalBanner(s)}
     <div class="scan"><input placeholder="Mühür numarası" value="${esc(ui.tmp.seal || '')}" oninput="ui.tmp.seal=this.value" autocapitalize="characters"><button class="btn" onclick="camScan(c=>{ui.tmp.seal=c;render()})" aria-label="Kamerayla okut">${ic('kamera-kanit')}</button></div>
-    ${photoPicker('sphoto', 'Mühür fotoğrafı', 'Mühür\n' + s.plate)}
-    <button class="btn ok lg" style="margin-top:14px" onclick="act(${J(s.id)},'seal',{no:ui.tmp.seal,photo:ui.tmp.sphoto})">Mührü doğrula ve aracı sevke hazırla</button>`;
+    ${photoPicker('sphoto', 'Mühür fotoğrafı', 'Mühür\n' + s.plate)}${adrCard(s)}
+    <button class="btn ok lg" style="margin-top:14px" ${s.adrState && !s.adrState.ready ? 'disabled title="ADR kontrol listesi eksik"' : ''} onclick="act(${J(s.id)},'seal',{no:ui.tmp.seal,photo:ui.tmp.sphoto})">Mührü doğrula ve aracı sevke hazırla</button>
+    <div class="row" style="margin-top:10px"><button class="btn sm" onclick="reqModal(${J(s.id)},'reqSeal')">Mühür kırık / hatalı: değişim iste</button></div>`;
   } else {
     body = `${flashHTML(s)}${ill('yukleme-tamam', 220)}<div class="flash ok" style="font-size:20px">${ic('tamam')} ${esc(s.plate)} ${STATUS[s.status]}</div>
-    <div class="grid g4"><div class="kpi"><small>Birim</small><b>${n}</b></div><div class="kpi"><small>Kantar</small><b>${fmt(s.weigh.kg)} kg</b></div><div class="kpi"><small>Mühür</small><b style="font-size:18px">${esc(s.sealCheck.no)}</b></div><div class="kpi"><small>Toplam süre</small><b>${mins(s.times.created, s.times.sealed) ?? '—'} dk</b></div></div>
+    <div class="grid g4"><div class="kpi"><small>Birim</small><b>${n}</b></div><div class="kpi"><small>Kantar</small><b>${s.weigh ? fmt(s.weigh.gross ?? s.weigh.kg) + ' kg' : '—'}</b></div><div class="kpi"><small>Mühür</small><b style="font-size:18px">${s.sealCheck ? esc(s.sealCheck.no) : '—'}</b></div><div class="kpi"><small>Toplam süre</small><b>${mins(s.times.created, s.times.sealed) ?? '—'} dk</b></div></div>
     <div class="photos" style="margin-top:14px">${allPhotos(s).map(photoTile).join('')}</div>`;
   }
   return `<div class="card"><div class="card-h"><div><h2>${esc(s.plate)}</h2><small>${VT[s.vtype].name} · ${s.orders.map(o => esc(o.no)).join(', ')}</small></div>${badge(s.status)}</div>${stepper(s)}${fieldInfo(s)}${body}</div>`;
 }
-function prepScan(code) { if (norm(code)) act(ui.shipSel, 'scan', { code }); }
+function prepScan(code) { if (norm(code)) act(ui.shipSel, 'scan', Object.assign({ code }, ui.zoneSel ? { zone: ui.zoneSel } : {})); }
 
 /* =================== FORKLIFT =================== */
 function vForklift() {
@@ -1249,10 +1648,10 @@ function vForklift() {
     ${cur.adr ? '<div class="note w">' + ic('uyari') + ' ADR’li yük: üzerine yük koymayın, sızıntı ve hasar kontrolü yapın.</div>' : ''}
     ${cur.fragile ? '<div class="note w">Kırılgan: dikkatli taşıyın, üzerine yük konmayacak.</div>' : ''}
     <div style="margin-top:12px">${scanForm('flScan')}</div>
-    <div class="row" style="margin-top:8px">${st.demo ? `<button class="btn sm ghost" onclick="flScan(${J(cur.code)})">Demo: doğru yükü okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)},${J(cur.code)})">${ic('sorun-uyari')}Bu yükte sorun var</button></div>`;
+    <div class="row" style="margin-top:8px">${st.demo ? `<button class="btn sm ghost" onclick="flScan(${J(cur.code)})">Demo: doğru yükü okut</button>` : ''}<button class="btn sm" onclick="reportIssue(${J(s.id)},${J(cur.code)})">${ic('sorun-uyari')}Bu yükte sorun var</button><button class="btn sm" onclick="reqModal(${J(s.id)},'reqDeviation')">Plan dışı yükle (onay iste)</button></div>`;
   return head + `<div class="card"><div class="card-h"><div><h2>${esc(s.plate)}</h2><small>${VT[s.vtype].name} · Yüklemeci: ${esc(s.loader)}</small></div><div style="min-width:160px">${bar(s.step, n)}</div></div>
-  ${flashHTML(s)}${issueBanner(s)}${main}<div style="margin-top:16px">${planSVG(s, s.plan, pp ? null : cur && cur.code)}</div>
-  <div class="row muted" style="font-size:12px;margin-top:6px;gap:14px"><span>Lacivert: sıradaki</span><span>Açık yeşil: tamam</span><span>Sarı: kısmi istif</span><span>Kesikli: bekliyor</span><span>${ic('uyari')} ADR</span></div></div>`;
+  ${flashHTML(s)}${approvalBanner(s)}${issueBanner(s)}${main}<div style="margin-top:16px">${planSVG(s, s.plan, pp ? null : cur && cur.code)}</div>
+  <div class="row muted" style="font-size:12px;margin-top:6px;gap:14px"><span>Lacivert: sıradaki</span><span>Açık yeşil: tamam</span><span>Sarı: kısmi istif</span><span>Kesikli: bekliyor</span><span>${ic('uyari')} ADR</span></div></div>${traceCard()}`;
 }
 function flScan(code) { if (norm(code) && ui.flSel) act(ui.flSel, 'place', { code }); }
 
@@ -1273,6 +1672,7 @@ function vReport() {
     <div class="kpi"><small>Engellenen hata</small><b>${errs}</b><small>Yanlış ürün, sıra, mühür</small></div>
     <div class="kpi"><small>Ort. hacim doluluğu</small><b>${planned.length ? pct(avg(planned.map(s => s.plan.stats.volume))) : '—'}</b><small>Hatasız tamamlanan: ${done.length ? pct(ftr) : '—'}</small></div>
   </div></div>
+  ${kpiCard()}
   ${distReport(all)}
   <div class="card"><div class="card-h"><h2>${ic('roller')}Yüklemeci Performansı</h2></div><div class="tbl"><table><thead><tr><th>Personel</th><th>Atanan</th><th>Tamamlanan</th><th>Hata</th><th>Ort. yükleme (dk)</th></tr></thead><tbody>
   ${loaders.map(l => { const m = all.filter(s => s.loaderId === l.id), t = m.map(s => mins(s.times.loadStart, s.times.loadDone)).filter(x => x != null);

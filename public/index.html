@@ -567,6 +567,60 @@ tbody tr{transition:background-color .2s}
 .hd-steps span.on{background:#85ced1;color:#14103f;transform:translateY(-2px)}
 @media (prefers-reduced-motion:reduce){.hsteps::before,.hd-live i{animation:none}.rv{opacity:1;transform:none;transition:none}.hdemo .hd-ok,.hdemo .hd-pal{opacity:1;transform:none}.hdemo .hd-row{background:rgba(133,206,209,.16)}}
 .home.still .hd-ok,.home.still .hd-pal{opacity:1;transform:none}
+/* Faz 1: onay talepleri, senkronize edilemeyenler, izlenebilirlik tabloları */
+.span4{grid-column:1/-1}
+.aprow{margin-top:6px}.aprow2{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}.aprow2:last-child{border-bottom:0}
+.syncfail{display:block}.sflist{list-style:none;padding:0;margin:8px 0 0}.sflist li{padding:8px 0;border-top:1px solid rgba(0,0,0,.08)}.sfmsg{font-size:13px;margin:4px 0}
+.chips{gap:14px;padding:8px 0}
+table.kv{width:100%;border-collapse:collapse}table.kv td{padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}table.kv td:first-child{color:var(--muted);width:38%}
+.kpi b.bad{color:var(--err,#c0392b)}
+/* Faz 2: plan doğrulama kartları, ADR kontrol listesi, hazırlık alanı */
+.vcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
+@media (max-width:900px){.vcards{grid-template-columns:1fr}}
+.vcard{border:1px solid var(--line);border-left:5px solid var(--ok);border-radius:var(--r-sm);padding:12px 14px;background:var(--surface)}
+.vcard.v-warn{border-left-color:var(--warn)}.vcard.v-err{border-left-color:var(--err);background:var(--err-soft)}
+.vc-h{display:flex;gap:10px;align-items:flex-start}.vc-h>div{flex:1}.vc-h b{display:block}.vc-h small{color:var(--muted);font-size:12px}
+.vc-h .yi{width:1.4em;height:1.4em;flex:none}
+.vc-s{font-size:12px;font-weight:700;white-space:nowrap;padding:2px 8px;border-radius:999px;background:var(--ok-soft);color:var(--ok)}
+.v-warn .vc-s{background:var(--warn-soft);color:var(--warn)}.v-err .vc-s{background:var(--err);color:#fff}
+.vc-s .yi{width:1em;height:1em;vertical-align:-.15em;margin-right:.25em}
+.vc-i,.vc-n,.vc-st{margin:8px 0 0;padding-left:18px;font-size:13px}.vc-i li.err{color:var(--err);font-weight:600}.vc-i li.warn{color:var(--warn)}
+.vc-n{color:var(--muted)}.vc-st{list-style:none;padding:0}.vc-st li{padding:3px 0}.vc-st li.err{color:var(--err);font-weight:600}.vc-st .yi{width:1em;height:1em;vertical-align:-.15em;margin-right:.3em}
+.vc-ax{display:grid;grid-template-columns:1fr 1.2fr auto;gap:8px;align-items:center;font-size:12px;margin-top:6px}.vc-ax .progress{margin:0}
+.vc-cg{margin:8px 0 4px}.cogsvg{width:100%;max-width:260px;display:block}
+.cg-box{fill:none;stroke:var(--line);stroke-width:1.5}.cg-cab{fill:var(--muted)}.cg-st{fill:var(--ok-soft);stroke:var(--ok);stroke-width:.6}.cg-st.adr{fill:var(--warn-soft);stroke:var(--warn)}
+.cg-mid{stroke:var(--muted);stroke-dasharray:3 3;stroke-width:.8}.cg-dot{fill:var(--err);stroke:#fff;stroke-width:1.5}
+.adrcard{margin:14px 0}.adrcard.block{border-left:4px solid var(--warn)}.adrcard.ready{border-left:4px solid var(--ok)}
+.adrt{font-size:13px}.adrgs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}@media (max-width:700px){.adrgs{grid-template-columns:1fr}}
+.adrg{border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px;margin:0}.adrg legend{font-weight:700;font-size:13px;padding:0 4px}
+.chk{display:flex;gap:8px;align-items:flex-start;padding:6px 0;font-size:14px;cursor:pointer}.chk input{width:20px;height:20px;flex:none;margin-top:1px}
+.chk span small{display:block;font-size:12px}.chk.ok span{color:var(--ink)}.chk.bad{color:var(--err)}.chk .yi{width:20px;height:20px;flex:none}
+div.chk{cursor:default}
+.tag.t-ok{background:var(--ok-soft);color:var(--ok)}
+.stgc{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.stgc .tag{margin-left:0}
+.stg-REZERVE{background:var(--surface);border:1px solid var(--line);color:var(--ink)}.stg-TOPLANIYOR{background:var(--warn-soft);color:var(--warn)}
+.stg-HAZIR{background:var(--ok-soft);color:var(--ok)}.stg-YUKLENDI{background:var(--lime);color:var(--lime-ink)}.stg-KARANTINA{background:var(--err);color:#fff}.stg-CIKARILDI{opacity:.6}
+.stgk{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}@media (max-width:700px){.stgk{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stgk .kpi{text-align:left;cursor:pointer;font:inherit;color:inherit}.stgk .kpi.on{border-color:var(--ink);box-shadow:var(--shadow)}.stgk .kpi b{display:block;font-size:24px}
+.stgsel{align-items:center;gap:8px;margin:10px 0}.stgsel select{width:auto;min-width:200px}
+.adrdet{margin-top:12px}.adrdet summary{cursor:pointer;font-weight:700;padding:8px 0}
+.btn.warn{background:var(--warn-soft);color:var(--warn);border-color:var(--warn)}
+
+/* Faz 3: yaşam döngüsü, POD, KPI */
+.b-PLANLANDI{background:var(--surface-2);color:var(--muted);box-shadow:inset 0 0 0 1.5px var(--line)}
+.b-TESLIMATTA{background:#e6edfb;color:#3c64c8}.b-TESLIM{background:var(--ok-soft);color:var(--ok)}
+.b-KISMI{background:var(--warn-soft);color:var(--warn)}.b-TESLIM_EDILEMEDI{background:var(--err-soft);color:var(--err)}
+.b-IADE{background:var(--accent-soft);color:var(--ink)}.b-IPTAL{background:var(--line);color:var(--muted);text-decoration:line-through}
+:root[data-theme="dark"] .b-TESLIMATTA{background:#1e2a55;color:#93acf5}
+.life{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}.life ol{display:flex;flex-wrap:wrap;gap:4px;list-style:none;margin:0;padding:0}
+.life li{font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--surface-2);color:var(--muted)}
+.life li.on{background:var(--ok-soft);color:var(--ok)}.life li.cur{box-shadow:inset 0 0 0 1.5px currentColor}.life li.x{background:var(--warn-soft);color:var(--warn)}
+.life details{flex-basis:100%;font-size:13px}.life summary{cursor:pointer;color:var(--muted)}
+table.mini{font-size:13px;width:100%}table.mini td,table.mini th{padding:5px 8px}
+.pod-tbl input{width:64px;padding:6px}.pod-o{padding:8px 0;border-bottom:1px solid var(--line)}.pod-meta span{margin-left:12px}.pod-meta span:first-child{margin-left:0}.pod-meta i{font-style:normal}
+.sigpad{display:block;width:100%;max-width:600px;height:auto;aspect-ratio:10/3;background:#fff;border:1.5px dashed var(--line);border-radius:var(--r-sm);touch-action:none;margin:4px 0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;margin:4px 0}.seg button{border:0;background:none;padding:7px 14px;font:inherit;font-size:13px;cursor:pointer;color:var(--muted)}.seg button.on{background:var(--ink);color:var(--surface)}
+.kpi-t tr.rowlink{cursor:pointer}#modal details>summary{font-size:13px;cursor:pointer;color:var(--muted)}.kpi-f label{font-size:12px}
 </style>
 </head>
 <body>
@@ -577,6 +631,7 @@ tbody tr{transition:background-color .2s}
     <div class="who"><span class="dot" id="live" title="Canlı bağlantı"></span><span id="meName"></span>
       <button class="btn sm ghost" id="langBtn" type="button" data-noi18n>EN</button>
       <button class="btn sm ghost" id="themeBtn" type="button" aria-label="Tema değiştir"><svg class="yi" aria-hidden="true" focusable="false"><use href="#yi-tema"/></svg></button>
+      <button class="btn sm ghost" type="button" onclick="pinChange()" title="Kendi PIN'inizi değiştirin">PIN</button>
       <button class="btn sm primary" onclick="logout()">Çıkış</button></div>
   </div>
 </header>
@@ -590,6 +645,7 @@ tbody tr{transition:background-color .2s}
 <script src="engine.js"></script>
 <script src="app.js"></script>
 <script src="dagitim.js"></script>
+<script src="faz3.js"></script>
 <script src="import.js"></script>
 </body>
 </html>
