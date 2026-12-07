@@ -16,7 +16,7 @@ import json, re, sys, html
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = ['public/app.js', 'public/dagitim.js', 'public/import.js', 'public/engine.js', 'server.js']
+FILES = ['public/app.js', 'public/dagitim.js', 'public/import.js', 'public/engine.js', 'public/faz3.js', 'server.js', 'integrations.js']
 TR = re.compile(r'[çğıöşüÇĞİÖŞÜ]')
 WORD = re.compile(r'[A-Za-zçğıöşüÇĞİÖŞÜ]{2,}')
 HTML_FUNCS = ('ic(', 'ill(', 'badge(', 'tags(', 'bar(', 'stepper(', 'planSVG(', 'planSummary(', 'flashHTML(', 'issueBanner(',
