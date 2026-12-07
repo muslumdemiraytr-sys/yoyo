@@ -1,0 +1,1665 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "YOYO Entegrasyon API",
+    "version": "1.0.0",
+    "description": "YOYO depo yükleme, sevkiyat doğrulama ve teslim kanıtı (POD) platformunun ERP/WMS/TMS entegrasyon arayüzü. Kimlik doğrulama: ofisin oluşturduğu API anahtarı (X-API-Key). Anahtar müşteri ve tesis kapsamıyla sınırlanabilir; kapsam dışı kayıtlar hiçbir uçta görünmez. Sipariş ve ürünün gerçeğin kaynağı ERP'dir; YOYO saha yürütmesini ve kanıt verisini geri verir."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "ApiKey": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Genel"
+    },
+    {
+      "name": "Ürün"
+    },
+    {
+      "name": "Sipariş"
+    },
+    {
+      "name": "Sevkiyat"
+    },
+    {
+      "name": "SSCC"
+    },
+    {
+      "name": "Kantar"
+    },
+    {
+      "name": "POD"
+    },
+    {
+      "name": "Webhook"
+    }
+  ],
+  "paths": {
+    "/api/v1/integrations/ping": {
+      "get": {
+        "tags": [
+          "Genel"
+        ],
+        "summary": "Anahtar ve kapsam kontrolü",
+        "responses": {
+          "200": {
+            "description": "Anahtar geçerli",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/products": {
+      "get": {
+        "tags": [
+          "Ürün"
+        ],
+        "summary": "Ürün ana verisi (yetki: read)",
+        "responses": {
+          "200": {
+            "description": "Ürünler",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tenant_id": {
+                      "type": "string"
+                    },
+                    "products": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Product"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Ürün"
+        ],
+        "summary": "Ürün ekle / güncelle (sku ya da product_id ile eşleşir; yetki: write)",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Aynı isteğin tekrar uygulanmaması için 8–64 karakterlik benzersiz kimlik",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "products": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Product"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sonuç",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/orders": {
+      "get": {
+        "tags": [
+          "Sipariş"
+        ],
+        "summary": "Siparişler, durumları ve POD (yetki: read)",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Bu zamandan sonra değişen kayıtlar (ISO 8601 ya da epoch ms)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "En çok kayıt (1–500, varsayılan 100)",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Sipariş sonucu (TESLIM, KISMI, TESLIM_EDILEMEDI) ya da sevkiyat evresi",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "customer",
+            "in": "query",
+            "required": false,
+            "description": "Müşteri adı ya da kodu",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Siparişler",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orders": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Order"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Sipariş"
+        ],
+        "summary": "Sipariş aktar → \"Planlandı\" durumunda sevkiyat planı oluşur (yetki: write)",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Aynı isteğin tekrar uygulanmaması için 8–64 karakterlik benzersiz kimlik",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderImport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Oluşan sevkiyat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shipment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/orders/{order_no}": {
+      "get": {
+        "tags": [
+          "Sipariş"
+        ],
+        "summary": "Tek sipariş",
+        "parameters": [
+          {
+            "name": "order_no",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sipariş",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orders": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Order"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/shipments": {
+      "get": {
+        "tags": [
+          "Sevkiyat"
+        ],
+        "summary": "Sevkiyatlar (yetki: read)",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Bu zamandan sonra değişen kayıtlar (ISO 8601 ya da epoch ms)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "En çok kayıt (1–500, varsayılan 100)",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "İç durum kodu ya da evre (PLANLANDI … TESLIM, KISMI, TESLIM_EDILEMEDI, IADE, IPTAL)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "description": "\"orders\" verilirse siparişler ve POD eklenir",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sevkiyatlar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "shipments": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Shipment"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/shipments/{id}": {
+      "get": {
+        "tags": [
+          "Sevkiyat"
+        ],
+        "summary": "Sevkiyat ayrıntısı, durum geçmişi, siparişler ve POD",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sevkiyat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shipment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/shipments/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Sevkiyat"
+        ],
+        "summary": "Sevkiyatı iptal et (yalnızca yükleme başlamadan; yetki: write)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Aynı isteğin tekrar uygulanmaması için 8–64 karakterlik benzersiz kimlik",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "İptal edildi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/sscc/{code}": {
+      "get": {
+        "tags": [
+          "SSCC"
+        ],
+        "summary": "SSCC / birim izlenebilirliği",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Birimler",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "units": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Unit"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/weighings": {
+      "get": {
+        "tags": [
+          "Kantar"
+        ],
+        "summary": "Kantar tartımları",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Bu zamandan sonra değişen kayıtlar (ISO 8601 ya da epoch ms)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "En çok kayıt (1–500, varsayılan 100)",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tartımlar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "weighings": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Weighing"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/pod": {
+      "get": {
+        "tags": [
+          "POD"
+        ],
+        "summary": "Teslim kanıtı (satır ve SSCC bazında)",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Bu zamandan sonra değişen kayıtlar (ISO 8601 ya da epoch ms)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "En çok kayıt (1–500, varsayılan 100)",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "description": "TESLIM | KISMI | TESLIM_EDILEMEDI",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "POD kayıtları",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pod": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Pod"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/webhook-events": {
+      "get": {
+        "tags": [
+          "Webhook"
+        ],
+        "summary": "Webhook olay türleri",
+        "responses": {
+          "200": {
+            "description": "Olaylar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Hata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "shipment.status_changed": {
+      "post": {
+        "tags": [
+          "Webhook"
+        ],
+        "summary": "Sevkiyat durumu değişti",
+        "description": "Başlıklar: X-YOYO-Event, X-YOYO-Delivery, X-YOYO-Timestamp, X-YOYO-Signature = \"sha256=\" + HMAC-SHA256(secret, timestamp + \".\" + gövde). 2xx dışı yanıtta 3 kez yeniden denenir.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Alındı"
+          }
+        }
+      }
+    },
+    "pod.completed": {
+      "post": {
+        "tags": [
+          "Webhook"
+        ],
+        "summary": "Teslim kaydı (POD) oluştu",
+        "description": "Başlıklar: X-YOYO-Event, X-YOYO-Delivery, X-YOYO-Timestamp, X-YOYO-Signature = \"sha256=\" + HMAC-SHA256(secret, timestamp + \".\" + gövde). 2xx dışı yanıtta 3 kez yeniden denenir.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Alındı"
+          }
+        }
+      }
+    },
+    "pod.exception": {
+      "post": {
+        "tags": [
+          "Webhook"
+        ],
+        "summary": "Teslim istisnası (kısmi / teslim edilemedi)",
+        "description": "Başlıklar: X-YOYO-Event, X-YOYO-Delivery, X-YOYO-Timestamp, X-YOYO-Signature = \"sha256=\" + HMAC-SHA256(secret, timestamp + \".\" + gövde). 2xx dışı yanıtta 3 kez yeniden denenir.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Alındı"
+          }
+        }
+      }
+    },
+    "followup.created": {
+      "post": {
+        "tags": [
+          "Webhook"
+        ],
+        "summary": "Yeniden teslimat / iade / hasar talebi açıldı",
+        "description": "Başlıklar: X-YOYO-Event, X-YOYO-Delivery, X-YOYO-Timestamp, X-YOYO-Signature = \"sha256=\" + HMAC-SHA256(secret, timestamp + \".\" + gövde). 2xx dışı yanıtta 3 kez yeniden denenir.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Alındı"
+          }
+        }
+      }
+    },
+    "weighing.recorded": {
+      "post": {
+        "tags": [
+          "Webhook"
+        ],
+        "summary": "Kantar sonucu kaydedildi",
+        "description": "Başlıklar: X-YOYO-Event, X-YOYO-Delivery, X-YOYO-Timestamp, X-YOYO-Signature = \"sha256=\" + HMAC-SHA256(secret, timestamp + \".\" + gövde). 2xx dışı yanıtta 3 kez yeniden denenir.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Alındı"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "details": {}
+        }
+      },
+      "Product": {
+        "type": "object",
+        "description": "ERP alan adları (snake_case); tam liste YOYO ürün kartı alanlarıdır.",
+        "properties": {
+          "product_id": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "length_cm": {
+            "type": "number"
+          },
+          "width_cm": {
+            "type": "number"
+          },
+          "height_cm": {
+            "type": "number"
+          },
+          "gross_weight_kg": {
+            "type": "number"
+          },
+          "category": {
+            "type": "string"
+          },
+          "un_number": {
+            "type": "string"
+          }
+        }
+      },
+      "OrderLine": {
+        "type": "object",
+        "required": [
+          "qty"
+        ],
+        "properties": {
+          "product_id": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "lot": {
+            "type": "string"
+          },
+          "expiry": {
+            "type": "string",
+            "format": "date"
+          },
+          "ssccs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "OrderImport": {
+        "type": "object",
+        "required": [
+          "orders"
+        ],
+        "properties": {
+          "vehicle_type": {
+            "type": "string",
+            "enum": [
+              "tir",
+              "kamyon",
+              "kamyonet"
+            ]
+          },
+          "facility_id": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "order_no",
+                "customer_name",
+                "lines"
+              ],
+              "properties": {
+                "order_no": {
+                  "type": "string"
+                },
+                "customer_name": {
+                  "type": "string"
+                },
+                "customer_code": {
+                  "type": "string"
+                },
+                "delivery_date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "window_start": {
+                  "type": "string",
+                  "example": "09:00"
+                },
+                "window_end": {
+                  "type": "string",
+                  "example": "12:00"
+                },
+                "city": {
+                  "type": "string"
+                },
+                "lat": {
+                  "type": "number"
+                },
+                "lng": {
+                  "type": "number"
+                },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrderLine"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Order": {
+        "type": "object",
+        "properties": {
+          "order_no": {
+            "type": "string"
+          },
+          "customer": {
+            "type": "string"
+          },
+          "customer_code": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "description": "POD sonucu (TESLIM, KISMI, TESLIM_EDILEMEDI) ya da sevkiyat evresi"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "pod": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Pod"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "Shipment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "facility_id": {
+            "type": "string"
+          },
+          "plate": {
+            "type": "string",
+            "nullable": true
+          },
+          "vehicle_type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PLANLANDI",
+              "ATANDI",
+              "HAZIR",
+              "YUKLENIYOR",
+              "YUKLENDI",
+              "TARTILDI",
+              "SEVK",
+              "YOLDA",
+              "TESLIMATTA",
+              "TESLIM",
+              "KISMI",
+              "TESLIM_EDILEMEDI",
+              "IADE",
+              "IPTAL",
+              "BOS"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "PLANLANDI",
+              "ATANDI",
+              "YUKLENIYOR",
+              "YUKLENDI",
+              "SEVK",
+              "YOLDA",
+              "TESLIMATTA",
+              "TESLIM",
+              "KISMI",
+              "TESLIM_EDILEMEDI",
+              "IADE",
+              "IPTAL",
+              "BOS"
+            ]
+          },
+          "phase_name": {
+            "type": "string"
+          },
+          "status_history": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "by": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Order"
+            }
+          }
+        }
+      },
+      "Unit": {
+        "type": "object",
+        "properties": {
+          "sscc": {
+            "type": "string",
+            "nullable": true
+          },
+          "code": {
+            "type": "string"
+          },
+          "order_no": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "pod_result": {
+            "type": "string",
+            "enum": [
+              "TESLIM",
+              "HASARLI",
+              "EKSIK",
+              "RED"
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "Weighing": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string"
+          },
+          "gross_kg": {
+            "type": "number"
+          },
+          "tare_kg": {
+            "type": "number"
+          },
+          "net_kg": {
+            "type": "number"
+          },
+          "expected_net_kg": {
+            "type": "number"
+          },
+          "diff_pct": {
+            "type": "number"
+          },
+          "within_tolerance": {
+            "type": "boolean"
+          },
+          "ticket_no": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "Pod": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "TESLIM",
+              "KISMI",
+              "TESLIM_EDILEMEDI"
+            ]
+          },
+          "reason_code": {
+            "type": "string",
+            "enum": [
+              "MUSTERI_YOK",
+              "KAPALI",
+              "ADRES",
+              "RED_HASAR",
+              "RED_SIPARIS",
+              "RED_GEC",
+              "RED_KALITE",
+              "EVRAK",
+              "EKSIK_YUKLEME",
+              "ARAC",
+              "DIGER"
+            ],
+            "nullable": true
+          },
+          "delivered_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Sunucu zamanı"
+          },
+          "receiver": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "signature": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "sha256": {
+                "type": "string"
+              }
+            }
+          },
+          "e_approval": {
+            "type": "object",
+            "nullable": true
+          },
+          "gps": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "lat": {
+                "type": "number"
+              },
+              "lng": {
+                "type": "number"
+              },
+              "acc": {
+                "type": "number"
+              }
+            }
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "line": {
+                  "type": "integer"
+                },
+                "ordered": {
+                  "type": "integer"
+                },
+                "delivered": {
+                  "type": "integer"
+                },
+                "damaged": {
+                  "type": "integer"
+                },
+                "short": {
+                  "type": "integer"
+                },
+                "refused": {
+                  "type": "integer"
+                },
+                "over": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sscc": {
+                  "type": "string"
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "TESLIM",
+                    "HASARLI",
+                    "EKSIK",
+                    "RED"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "WebhookEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "shipment.status_changed",
+              "pod.completed",
+              "pod.exception",
+              "followup.created",
+              "weighing.recorded"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}

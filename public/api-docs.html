@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YOYO · Entegrasyon API</title>
+<style>
+:root{--ink:#16181d;--muted:#606775;--line:#e3e6ec;--bg:#f7f8fa;--ok:#1d7a46;--warn:#9a5b00;--err:#b42318;--acc:#3c64c8}
+*{box-sizing:border-box}body{margin:0;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:1000px;margin:0 auto;padding:28px 18px 60px}h1{margin:0 0 4px;font-size:26px}h2{margin:34px 0 10px;font-size:20px}h3{margin:0;font-size:15px}
+.muted{color:var(--muted)}code,pre{font:13px/1.45 ui-monospace,Menlo,monospace}pre{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto}
+.op{background:#fff;border:1px solid var(--line);border-radius:10px;margin:10px 0}.op summary{display:flex;gap:10px;align-items:center;padding:10px 14px;cursor:pointer;list-style:none}
+.op summary::-webkit-details-marker{display:none}.m{font:700 12px ui-monospace,monospace;padding:3px 8px;border-radius:6px;color:#fff;min-width:52px;text-align:center}
+.GET{background:var(--acc)}.POST{background:var(--ok)}.PUT{background:var(--warn)}.DELETE{background:var(--err)}.op .b{padding:0 14px 14px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:#eef1f6;margin-left:6px}
+nav a{margin-right:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>YOYO · Entegrasyon API</h1>
+<p class="muted" id="sub">Yükleniyor…</p>
+<nav><a href="#auth">Kimlik doğrulama</a><a href="#hooks">Webhook</a><a href="#kpi">KPI tanımları</a><a href="#ops">Uç noktalar</a><a href="#schemas">Şemalar</a><a href="/api/v1/openapi.json">openapi.json</a></nav>
+
+<h2 id="auth">Kimlik doğrulama</h2>
+<p>Her istekte <code>X-API-Key: yoyo_…</code> (ya da <code>Authorization: Bearer yoyo_…</code>) başlığı gönderin. Anahtarı ofis kullanıcısı <b>Ayarlar → Entegrasyon</b> bölümünde oluşturur; yalnızca bir kez gösterilir. Yetkiler: <code>read</code>, <code>write</code>. Anahtar müşteri ve tesisle sınırlanabilir; kapsam dışındaki kayıtlar görünmez. Sınır: anahtar başına dakikada 600 istek. Yazma isteklerinde <code>Idempotency-Key</code> başlığıyla aynı istek iki kez işlenmez.</p>
+
+<h2 id="hooks">Webhook</h2>
+<p>Olay olduğunda kayıtlı adrese <code>POST</code> gönderilir. Başlıklar: <code>X-YOYO-Event</code>, <code>X-YOYO-Delivery</code>, <code>X-YOYO-Timestamp</code>, <code>X-YOYO-Signature</code>. İmza: <code>sha256=</code> + HMAC-SHA256(gizli anahtar, <code>zaman damgası + "." + gövde</code>). Başarısız gönderim 4 kez denenir (artan bekleme).</p>
+<pre>const crypto = require('crypto');
+const ok = sig === 'sha256=' + crypto.createHmac('sha256', SECRET).update(ts + '.' + rawBody).digest('hex');</pre>
+<table id="events"><thead><tr><th>Olay</th><th>Açıklama</th></tr></thead><tbody></tbody></table>
+
+<h2 id="kpi">KPI tanımları</h2>
+<table><tbody>
+<tr><td><b>Ortalama yükleme süresi</b></td><td>Yükleme başlangıcı → yükleme bitişi (dakika).</td></tr>
+<tr><td><b>Araç doluluğu</b></td><td>Yükleme planındaki ağırlık ve hacim kullanım oranı (araç azami yükü ve iç hacmine göre).</td></tr>
+<tr><td><b>İlk seferde doğru yükleme</b></td><td>Yüklemesi biten sevkiyatlardan hiç hata (yanlış ürün/sıra, hatalı okutma, geri alma, sorun kaydı, araçtan çıkarma) olmayanların oranı.</td></tr>
+<tr><td><b>Zamanında teslim</b></td><td>Teslim kaydı, teslim penceresinin bitişinden (ya da kesin saat + 15 dk) ve teslim tarihinden önce olan siparişlerin oranı. Teslim edilemeyen sipariş zamanında sayılmaz.</td></tr>
+<tr><td><b>Araç bekleme</b></td><td>Kapı girişi → yükleme başlangıcı ve kapı girişi → çıkış (yola çıkış ya da mühürleme), dakika.</td></tr>
+<tr><td><b>Hasarsız ve tam teslim</b></td><td>Sonucu “Teslim Edildi” olan, hasarlı ve fazla adeti olmayan siparişlerin oranı.</td></tr>
+<tr><td><b>Kantar sapması</b></td><td>Gerçek net yük ile beklenen yük farkı toleransı aşan tartımların oranı.</td></tr>
+<tr><td><b>Mühür uygunsuzluğu</b></td><td>Mühürlenen sevkiyatlardan mühür olayı “kırık” ya da “uyuşmaz” olanların oranı.</td></tr>
+<tr><td><b>Rampa verimliliği</b></td><td>Rampa başına sevkiyat sayısı, ortalama yükleme süresi ve saatte yüklenen birim.</td></tr>
+</tbody></table>
+<p class="muted">Kırılımlar: depo/tesis, rampa, vardiya (yükleme başlangıç saati, İstanbul), araç tipi, ürün grubu, müşteri. “Planlandı” ve “İptal” sevkiyatlar hesaba katılmaz.</p>
+
+<h2 id="ops">Uç noktalar</h2>
+<div id="ops-list"></div>
+</main>
+<script>
+(function () {
+  var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  fetch('/api/v1/openapi.json').then(function (r) { return r.json(); }).then(function (d) {
+    document.getElementById('sub').textContent = (d.info.title || 'YOYO') + ' · sürüm ' + d.info.version + ' · OpenAPI ' + d.openapi;
+    var ev = d.webhooks || {}, tb = document.querySelector('#events tbody');
+    tb.innerHTML = Object.keys(ev).map(function (k) { return '<tr><td><code>' + esc(k) + '</code></td><td>' + esc(ev[k].post.summary) + '</td></tr>'; }).join('');
+    var out = [];
+    Object.keys(d.paths).forEach(function (p) {
+      Object.keys(d.paths[p]).forEach(function (m) {
+        var o = d.paths[p][m], M = m.toUpperCase();
+        var ps = (o.parameters || []).map(function (x) { return '<tr><td><code>' + esc(x.name) + '</code></td><td>' + esc(x.in) + (x.required ? ' · zorunlu' : '') + '</td><td>' + esc(x.description || '') + '</td></tr>'; }).join('');
+        var body = o.requestBody && o.requestBody.content && o.requestBody.content['application/json'];
+        var rs = Object.keys(o.responses || {}).map(function (c) { return '<tr><td><code>' + esc(c) + '</code></td><td colspan="2">' + esc(o.responses[c].description || '') + '</td></tr>'; }).join('');
+        out.push('<details class="op"><summary><span class="m ' + M + '">' + M + '</span><code>' + esc(p) + '</code><span class="muted">' + esc(o.summary || '') + '</span>' + (o.security && !o.security.length ? '<span class="tag">anahtarsız</span>' : '') + '</summary><div class="b">'
+          + (o.description ? '<p>' + esc(o.description) + '</p>' : '')
+          + (ps ? '<h3>Parametreler</h3><table>' + ps + '</table>' : '')
+          + (body ? '<h3>Gövde</h3><pre>' + esc(JSON.stringify(body.example || body.schema, null, 2)) + '</pre>' : '')
+          + (rs ? '<h3>Yanıtlar</h3><table>' + rs + '</table>' : '') + '</div></details>');
+      });
+    });
+    var sc = (d.components || {}).schemas || {};
+    out.push('<h2 id="schemas">Şemalar</h2>' + Object.keys(sc).map(function (k) { return '<details class="op"><summary><code>' + esc(k) + '</code></summary><div class="b"><pre>' + esc(JSON.stringify(sc[k], null, 2)) + '</pre></div></details>'; }).join(''));
+    document.getElementById('ops-list').innerHTML = out.join('');
+  }).catch(function () { document.getElementById('sub').textContent = 'OpenAPI belgesi alınamadı.'; });
+})();
+</script>
+</body>
+</html>

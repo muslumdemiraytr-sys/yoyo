@@ -1,8 +1,8 @@
-# YOYO – Yükleme ve Operasyon Yönetim Platformu
+# YOYO – Depo Yükleme, Sevkiyat Doğrulama ve Saha Operasyon Yönetim Platformu
 
 **Canlı site:** https://yoyo-fatn.onrender.com · `main` dalına yapılan her commit Render'da otomatik yayınlanır.
 
-Ofis, yüklemeci, forklift operatörü ve şoförü aynı canlı sistemde buluşturan web uygulaması.
+Ofis, yüklemeci, forklift operatörü, şoför ve müşteri temsilcisini (beş rol) aynı operasyon ekranında buluşturan web uygulaması. ERP ya da tam kapsamlı depo yönetim sistemi (WMS) değildir: sipariş ve ürün verisini bu sistemlerden alır; yükleme, sevk doğrulama ve teslim adımlarını kayıt altına alır.
 Depodaki bir bilgisayarda çalışır; telefonlar, tabletler ve el terminalleri aynı Wi-Fi üzerinden tarayıcıyla bağlanır. Uygulama mağazası gerekmez.
 
 ## Kurulum (bir kez)
@@ -47,7 +47,11 @@ Yerel kurulumda (varsayılan) gelen örnek hesaplar:
 - Daha önce oluşmuş örnek veriler her açılışta temizlenir: hiç işlem görmemiş örnek araçlar silinir; PIN'i hâlâ varsayılan olan örnek personel silinir (kayıtlarda adı geçiyorsa pasifleştirilir).
 - Demo düğmeleri gizlenir.
 
-Ardından Ofis Paneli → *Personel ve Erişim* bölümünden gerçek yüklemeci ve forklift operatörlerini ekleyin.
+Ardından Ofis Paneli → Ayarlar → *Personel ve Erişim* bölümünden gerçek personeli ekleyin (ad, rol, PIN):
+- **Yüklemeci** ve **Forklift Operatörü:** depo içi yükleme ekranlarını kullanır.
+- **Şoför:** rolü *Şoför* seçilir; araç şoföre *Dağıtım ve Alım* ekranından atanır. Şoför yalnızca kendisine atanan aracın rotasını, duraklarını ve teslim (POD) ekranını görür.
+- **Müşteri Temsilcisi:** rolü *Müşteri Temsilcisi* seçilir; açılan *Yetkili müşteriler* alanına temsilcinin işlerini göreceği müşteriler yazılır (boşsa kısıt yoktur). Temsilci *İşlerim* ekranından müşteri işlerini açar ve izler; sürücü kimliği gibi kişisel bilgileri göremez.
+- **Ofis:** birden çok depo tanımlıysa ofis kullanıcısı *Tesisler* düğmesiyle belirli tesislerle sınırlanabilir.
 Örnek araçlarla başlamak istemiyorsanız ilk çalıştırmadan önce `data` klasörünü silin; boş başlamak için ofisten örnek araçları silebilirsiniz.
 
 - PIN'ler şifrelenmiş (scrypt) saklanır. 8 hatalı denemeden sonra o cihaz 10 dakika bekletilir.
@@ -224,7 +228,7 @@ Excel dosyaları için okuyucu ilk kullanımda internetten yüklenir; internet y
 | Sipariş satırları | Her ürün satırı: stok kodu, ürün, adet, lot, SKT, müşteri ürün kodu, satır notu |
 | Birimler | Her palet/koli: sipariş, müşteri, SSCC, ürün, plandaki konum (sıra, konum, kat), okutma ve yükleme saati, durum |
 | Sorunlar | Sahadan bildirilen sorunlar ve ofis kararları |
-| Fotoğraflar | Her fotoğrafın aşaması, zamanı, çekeni, SHA-256 parmak izi ve adresi |
+| Fotoğraflar | Her fotoğrafın aşaması, zamanı, çekeni, SHA-256 bütünlük özeti ve adresi |
 | Olaylar | Tüm olay kaydı |
 | Ürünler | Ürün kartlarının tüm alanları (geri yüklenebilir) |
 
@@ -270,9 +274,9 @@ Ofis → **Dağıtım ve Alım** sekmesi; şoför → **Rotam** ekranı.
 
 Ofis panelinde aracın **Detay** penceresindeki **Teslim raporu (PDF)** düğmesi raporu yeni sekmede açar; **PDF olarak kaydet / Yazdır** ile A4 PDF alınır. Sevk tamamlanmamış araçlarda rapor “TASLAK” filigranıyla çıkar.
 
-Raporda: logo, rapor no, araç ve zaman çizelgesi (süreler), siparişler, kantar sapması ve mühür kontrolü, yükleme planı çizimi, birim listesi (SSCC, plandaki konum, okutma/yükleme saati), istisnalar ve ofis kararları, fotoğraf kanıtları, olay kaydı ve imza alanları (teslim eden / teslim alan) bulunur.
+Raporda: logo, rapor no, araç ve zaman çizelgesi (süreler), siparişler, kantar sapması ve mühür kontrolü, yükleme planı çizimi, birim listesi (SSCC, plandaki konum, okutma/yükleme saati), istisnalar ve ofis kararları, fotoğraf kayıtları, olay kaydı ve imza alanları (teslim eden / teslim alan) bulunur.
 
-- Her fotoğrafın altında, yüklendiği anda sunucuda hesaplanan **SHA-256 parmak izi** yazar. Fotoğraf dosyasının parmak izi yeniden hesaplanıp (`shasum -a 256 dosya.jpg`) karşılaştırılarak sonradan değiştirilmediği kanıtlanır.
+- Her fotoğrafın altında, yüklendiği anda sunucuda hesaplanan **SHA-256 bütünlük özeti** yazar. Fotoğraf dosyasının özeti yeniden hesaplanıp (`shasum -a 256 dosya.jpg`) karşılaştırılarak sonradan değiştirilip değiştirilmediği teknik olarak doğrulanabilir. Bu, dosya bütünlüğünün teknik doğrulamasıdır; tek başına hukuki delil niteliği taşıdığı iddiası değildir.
 - Alttaki **kayıt özeti**, sevkiyat kaydının tamamının SHA-256 özetidir; rapor alındıktan sonra kayıtta değişiklik olursa özet farklı çıkar.
 
 ## Bağlantı kesilirse (çevrimdışı okutma)
@@ -282,7 +286,7 @@ Depoda Wi-Fi koparsa yüklemecinin barkod doğrulaması ve forkliftin yerleştir
 - Okutma önce cihazdaki son bilgiyle kontrol edilir: araçta olmayan, çıkarılmış, sorunu açık ya da sıra dışı yük yine anında reddedilir (sesli uyarı).
 - Geçerli okutmalar cihazda sıraya alınır, ekranda ⏳ ile işaretlenir ve üstte "N okutma cihazda bekliyor" uyarısı görünür. Yükleme sırası ekranda ilerlemeye devam eder.
 - Bağlantı gelince bekleyen işlemler aynı sırayla otomatik gönderilir (ayrıca "Şimdi dene" düğmesi var). Sunucu her işlemi yeniden doğrular; reddedilen olursa ekranda listelenir.
-- **Bağlantı gerektirenler:** fotoğraf kanıtı, "Yükler Burada" onayı, görevi kapatma, kantar ve mühür. Plan bir fotoğraf adımına geldiğinde bağlantı beklenir.
+- **Bağlantı gerektirenler:** fotoğraf kaydı, "Yükler Burada" onayı, görevi kapatma, kantar ve mühür. Plan bir fotoğraf adımına geldiğinde bağlantı beklenir.
 - Bağlantı yokken sayfayı yenilemeyin veya uygulamayı kapatmayın: sayfa internetsiz yeniden açılamaz. Bekleyen okutmalar cihazda saklanır ve aynı kullanıcı tekrar girdiğinde gönderilir.
 - Çevrimdışıyken yerelde reddedilen hatalı okutmalar sunucudaki hata sayısına eklenmez.
 
@@ -301,7 +305,7 @@ Sistem iki depolama modunda çalışır; seçim otomatiktir:
 | **PostgreSQL** | `DATABASE_URL` tanımlıysa | Araçlar, ürünler, personel, oturumlar ve fotoğraflar veritabanında |
 | **Yerel dosya** | `DATABASE_URL` yoksa | `data/db.json`, `data/photos/`, `data/sessions.json` |
 
-- Her fotoğraf kanıtı **SHA-256 parmak iziyle** kaydedilir; sonradan değiştirilip değiştirilmediği doğrulanabilir.
+- Her fotoğraf, zaman damgası ve **SHA-256 bütünlük özetiyle** kaydedilir; sonradan değiştirilip değiştirilmediği teknik olarak doğrulanabilir.
 - Oturum anahtarları yalnızca özet (hash) olarak saklanır; sunucu yeniden başlasa da kullanıcılar oturumda kalır.
 - Bir araç silindiğinde fotoğrafları da silinir.
 - **Yedek:** PostgreSQL'de sağlayıcının yedeklemesini (Neon/Supabase otomatik yedek alır) kullanın; dosya modunda `data` klasörünü düzenli olarak kopyalayın. Ofis panelinden JSON dışa aktarımı da alınabilir.
