@@ -236,12 +236,16 @@ module.exports = async function faz3({ B, apin }, R) {
     R('SSCC izlenebilirliği: sipariş, sevkiyat, POD sonucu', r.status === 200 && r.j.units[0].order_no === 'F3-E1' && r.j.units[0].pod_result === 'TESLIM', JSON.stringify(r.j).slice(0, 160));
     const e2u = (await ship(oc, pe)).units.find(x => x.order === 'F3-E2');
     r = await call('', 'GET', '/api/v1/integrations/sscc/' + encodeURIComponent(e2u.sscc || e2u.code), undefined, H(kA)); R('Başka müşterinin SSCC kaydı görünmez', r.status === 404);
-    r = await call('', 'POST', '/api/v1/integrations/products', { products: [{ sku: 'ERP-SKU-1', name: 'ERP Koli', length_cm: 60, width_cm: 40, height_cm: 40, gross_weight_kg: 12, category: 'Ambalaj' }] }, H(kA));
+    // ürün ana verisi tüm müşterileri etkiler: müşteri kısıtlı anahtar yazamaz, kapsamsız yazma anahtarı gerekir
+    r = await call('', 'POST', '/api/v1/integrations/products', { products: [{ sku: 'ERP-SKU-1', name: 'ERP Koli', length_cm: 60, width_cm: 40, height_cm: 40, gross_weight_kg: 12 }] }, H(kA));
+    R('Müşteri kısıtlı anahtar ürün ana verisi yazamaz (403)', r.status === 403 && !(await state(oc)).products.some(x => x.sku === 'ERP-SKU-1'), JSON.stringify(r.j).slice(0, 120));
+    r = await call(oc, 'POST', '/api/integrations/keys', { name: 'ERP ana veri', scopes: ['read', 'write'] }); const kW = r.j.plain;
+    r = await call('', 'POST', '/api/v1/integrations/products', { products: [{ sku: 'ERP-SKU-1', name: 'ERP Koli', length_cm: 60, width_cm: 40, height_cm: 40, gross_weight_kg: 12, category: 'Ambalaj' }] }, H(kW));
     R('Ürün aktarımı (yeni)', r.j.ok && r.j.results[0].created, JSON.stringify(r.j).slice(0, 160));
-    r = await call('', 'POST', '/api/v1/integrations/products', { products: [{ sku: 'ERP-SKU-1', gross_weight_kg: 13 }] }, H(kA));
+    r = await call('', 'POST', '/api/v1/integrations/products', { products: [{ sku: 'ERP-SKU-1', gross_weight_kg: 13 }] }, H(kW));
     st = await state(oc); const ep = st.products.find(x => x.sku === 'ERP-SKU-1');
     R('Ürün aktarımı: sku ile kısmi güncelleme', r.j.ok && !r.j.results[0].created && ep.kg === 13 && ep.l === 60, JSON.stringify(r.j).slice(0, 120));
-    r = await call('', 'POST', '/api/v1/integrations/products', { products: [{ sku: 'ERP-SKU-2', name: '' }] }, H(kA)); R('Geçersiz ürün → 422', r.status === 422);
+    r = await call('', 'POST', '/api/v1/integrations/products', { products: [{ sku: 'ERP-SKU-2', name: '' }] }, H(kW)); R('Geçersiz ürün → 422', r.status === 422);
     r = await call('', 'POST', `/api/v1/integrations/shipments/${apiShip}/cancel`, { reason: 'ERP iptali' }, H(kA));
     R('API ile iptal', r.status === 200 && r.j.shipment.status === 'IPTAL', JSON.stringify(r.j).slice(0, 120));
     r = await call('', 'POST', `/api/v1/integrations/shipments/${apiShip}/cancel`, { reason: 'tekrar' }, H(kA)); R('İptal sevkiyat tekrar iptal edilemez → 409', r.status === 409);

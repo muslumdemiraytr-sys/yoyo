@@ -156,7 +156,7 @@
         "tags": [
           "Ürün"
         ],
-        "summary": "Ürün ekle / güncelle (sku ya da product_id ile eşleşir; yetki: write)",
+        "summary": "Ürün ekle / güncelle (sku ya da product_id ile eşleşir; yetki: write, yalnızca müşteri ve tesis kısıtı olmayan anahtar)",
         "parameters": [
           {
             "name": "Idempotency-Key",

@@ -14,7 +14,7 @@ YOYO gerçeğin kaynağı değildir: sipariş ve ürün ana verisi ERP/WMS'ten g
 | Uç nokta | Yöntem | Yetki | Açıklama |
 |---|---|---|---|
 | `/api/v1/integrations/ping` | GET | read | Anahtar ve kapsam kontrolü |
-| `/api/v1/integrations/products` | GET / POST | read / write | Ürün ana verisi; POST `sku` ya da `product_id` ile ekler/günceller |
+| `/api/v1/integrations/products` | GET / POST | read / write | Ürün ana verisi; POST `sku` ya da `product_id` ile ekler/günceller (yalnızca müşteri ve tesis kısıtı olmayan anahtar; kısıtlı anahtar 403) |
 | `/api/v1/integrations/orders` | GET / POST | read / write | Siparişler ve POD sonucu; POST “Planlandı” sevkiyat oluşturur (201) |
 | `/api/v1/integrations/orders/{order_no}` | GET | read | Tek sipariş |
 | `/api/v1/integrations/shipments` | GET | read | Sevkiyatlar, evre ve durum geçmişi |

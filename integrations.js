@@ -300,6 +300,8 @@ module.exports = function integrations(D) {
     if (p === '/api/v1/integrations/products' && m === 'GET') { if (need('read')) return; return D.send(res, 200, { tenant_id: tenant(), products: (db().products || []).map(E.productToApi) }); }
     if (p === '/api/v1/integrations/products' && m === 'POST') {
       if (need('write')) return;
+      // ürün ana verisi tüm müşterilerin sevkiyatlarını etkiler (ölçü, ağırlık, ADR): yalnızca müşteri / tesis kısıtı olmayan anahtar yazabilir
+      if ((k.customers || []).length || (k.facilities || []).length) return fail(res, 403, 'Ürün ana verisini yalnızca müşteri ve tesis kısıtı olmayan bir API anahtarı yazabilir.');
       const b = await D.body(req), list = Array.isArray(b.products) ? b.products : Array.isArray(b) ? b : [b];
       if (!list.length || list.length > 1000) return fail(res, 400, 'products: 1–1000 kayıt gönderin.');
       const ctx = D.ctxOf(req, apiUser(k), b);
@@ -437,7 +439,7 @@ module.exports = function integrations(D) {
         '/api/v1/integrations/ping': { get: { tags: ['Genel'], summary: 'Anahtar ve kapsam kontrolü', responses: Object.assign({ 200: okJ('Anahtar geçerli', { type: 'object' }) }, std) } },
         '/api/v1/integrations/products': {
           get: { tags: ['Ürün'], summary: 'Ürün ana verisi (yetki: read)', responses: Object.assign({ 200: okJ('Ürünler', { type: 'object', properties: { tenant_id: { type: 'string' }, products: arr('Product') } }) }, std) },
-          post: { tags: ['Ürün'], summary: 'Ürün ekle / güncelle (sku ya da product_id ile eşleşir; yetki: write)', parameters: [idemH],
+          post: { tags: ['Ürün'], summary: 'Ürün ekle / güncelle (sku ya da product_id ile eşleşir; yetki: write, yalnızca müşteri ve tesis kısıtı olmayan anahtar)', parameters: [idemH],
             requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { products: arr('Product') } } } } },
             responses: Object.assign({ 200: okJ('Sonuç', { type: 'object' }), 422: err }, std) } },
         '/api/v1/integrations/orders': {

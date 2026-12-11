@@ -29,7 +29,7 @@ async function api(method, url, data, quiet, ms) {
   const j = await r.json().catch(() => ({}));
   // PIN'i ofis tarafından belirlenen hesap: önce kendi PIN'ini belirlemeli (sunucu kuralı) → PIN ekranı
   if (r.status === 403 && j.mustChangePin) { if (st && st.me) { st.me.mustChangePin = true; safeRender(); } throw new Error('pin'); }
-  if (!r.ok) { toast(j.error || 'İstek başarısız'); throw new Error(j.error || r.status); }
+  if (!r.ok) { if (!(quiet && r.status >= 500)) toast(j.error || 'İstek başarısız'); const e = new Error(j.error || r.status); e.status = r.status; throw e; }
   return j;
 }
 let seenIssues = null; // ofis: yeni saha sorunlarını bildirmek için
@@ -127,7 +127,7 @@ async function flushOffline() {
         if (r.flash && r.flash.type === 'err') { failed++; oqFail(it, r.flash.msg); }
         else if (r.conflict && r.conflict.expected) toast(`${unitLabel(it)}: araç durumu siz çevrimdışıyken değişmişti (${STATUS[r.conflict.expected] || r.conflict.expected} → ${STATUS[r.conflict.actual] || r.conflict.actual}); sunucu işlemi yeniden doğruladı.`);
       } catch (e) {
-        if (e.offline) { lastFail = Date.now(); break; } // hâlâ bağlantı yok: sırada kalsın
+        if (e.offline || e.status >= 500) { lastFail = Date.now(); break; } // bağlantı yok ya da sunucu geçici hata verdi: aynı işlem kimliğiyle sırada kalsın
         if (e.message === 'auth' || e.message === 'pin') break; // oturum düştü ya da PIN belirlenmeli: sonra gönderilir
         failed++; oqFail(it, e.message); // sunucu reddetti (yetki, silinmiş araç, işlem kimliği çakışması vb.)
       }

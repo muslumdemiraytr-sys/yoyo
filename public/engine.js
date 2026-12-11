@@ -128,7 +128,8 @@
     const vt = VT[vtype];
     const P = id => products.find(p => p.id === id) || { name: '?', l: 0, w: 0, h: 0, kg: 0 };
     const stopOf = new Map((orders || []).filter(o => o.stopSeq).map(o => [o.no, +o.stopSeq]));
-    const multi = new Set(stopOf.values()).size > 1;
+    // bir kısmına sıra girilip diğerleri boş bırakıldıysa da çok duraklıdır (sırasızlar en son durak sayılır)
+    const multi = stopOf.size > 0 && (new Set(stopOf.values()).size > 1 || [...new Set(units.map(u => u.order))].some(o => !stopOf.has(o)));
     // sırası girilmemiş sipariş en son durak sayılır (en içe)
     const items = units.map(u => Object.assign({}, P(u.pid), { code: u.code, pid: u.pid, order: u.order, stop: multi ? (stopOf.get(u.order) || 999) : 0 }));
     const warnings = [], notes = [];
@@ -965,7 +966,8 @@
     KIRIK: 'Kırık / hasarlı bulundu', UYUSMAZ: 'Numara uyuşmuyor', DEGISTI: 'Değiştirildi', IPTAL: 'Kullanılmadı / iptal' };
   // sealState: ATANDI (henüz takılmadı) · TAKILI (sağlam, araç kapalı) · ACIK (teslim için açıldı) · KIRIK (sorunlu)
   const sealNo = s => s.seal;
-  const sealClosed = s => s.sealState === 'TAKILI';
+  // KIRIK: mühür değişimi bildirildi ama araç hâlâ kapalı; teslimden önce mühür kontrolü yine zorunlu
+  const sealClosed = s => s.sealState === 'TAKILI' || s.sealState === 'KIRIK';
   /* ---- Görev ayrılığı: saha işleminin ofis onayı ---- */
   const APPROVAL = { GERI_OKUTMA: 'Yanlış okutmayı geri alma', PLAN_DISI: 'Yükleme planı dışına çıkma', YUKLEME_IPTAL: 'Yükleme iptali',
     FAZLA_YUK: 'Fazla yük bildirimi', EKSIK_YUK: 'Eksik / hasarlı yük', KANTAR_SAPMA: 'Kantar sapması / aşırı yük', MUHUR_DEGISIM: 'Mühür değişimi' };
@@ -1152,10 +1154,22 @@
     if (p.adr && !info.vehicleAdr) why.push('Araçta ADR uygunluk belgesi işaretli değil; tehlikeli madde alınamaz.');
     if (p.adr && ps.some(x => x.food)) why.push('Araçta gıda ürünü var; tehlikeli madde ile aynı araca alınmaz.');
     if (p.food && ps.some(x => x.adr)) why.push('Araçta tehlikeli madde var; gıda yükü aynı araca alınmaz.');
+    const others = (pickups || []).filter(x => x.id !== p.id && x.shipId === s.id && ['ATANDI', 'ALINDI'].includes(x.status));
+    if (p.adr) {
+      // ADR 7.5.2 birlikte yükleme: alımın sınıfı araçtaki tehlikeli ürünlerle ve araca atanmış diğer ADR'li alımlarla denetlenir.
+      // Alım kartında uyumluluk grubu / LQ bilgisi yok: patlayıcı (sınıf 1) için en sıkı kural uygulanır.
+      const me = { name: 'Alım ' + (p.no || ''), adr: p.adr };
+      const onboard = ps.filter(x => x.adr).filter((x, i, a) => a.findIndex(y => y.id === x.id) === i)
+        .concat(others.filter(x => x.adr).map(x => ({ name: 'Alım ' + (x.no || ''), adr: x.adr })));
+      for (const q of onboard) { const m = adrMixPair(me, q); if (m && m.level === 'err') { why.push(m.msg); break; } }
+      // alım miktarı 1.1.3.6 puanına çevrilemez (kartta UN no / taşıma kategorisi yok): sürücü belgesi her ADR'li alımda istenir
+      const today = new Date().toISOString().slice(0, 10);
+      if (!info.driverAdr) why.push('Tehlikeli madde alımı: araç bilgilerinde sürücünün ADR eğitim belgesi işaretli değil.');
+      else if (!info.driverAdrExpiry || info.driverAdrExpiry < today) why.push('Tehlikeli madde alımı: sürücünün ADR belgesinin geçerlilik tarihi girilmemiş ya da süresi dolmuş.');
+    }
     if (p.cold && !info.tempControlled) why.push('Soğuk zincir yükü; araç sıcaklık kontrollü değil.');
     if (+p.h > vt.H || Math.min(+p.l, +p.w) > vt.W) why.push('Yükün ölçüsü araç kasasına sığmıyor.');
     // komple araç: araçta başka teslimat ya da alım olamaz; komple işi olan araca da başka yük alınmaz
-    const others = (pickups || []).filter(x => x.id !== p.id && x.shipId === s.id && ['ATANDI', 'ALINDI'].includes(x.status));
     if (p.mode === 'KOMPLE' && (s.orders.some(o => !o.delivered) || others.length)) why.push('Komple araç işi: araçta başka teslimat ya da alım var.');
     if (p.mode !== 'KOMPLE' && others.some(x => x.mode === 'KOMPLE')) why.push('Araç komple bir işe ayrılmış; başka yük alınamaz.');
     if (why.length) return { ok: false, why, notes };
