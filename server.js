@@ -301,14 +301,23 @@ function replanShipment(s, f, u) {
 
 /* ---------- saha işlemi çekirdeği ----------
    HTTP ucu ve entegrasyon API'si aynı yoldan geçer: onay kapısı → işlem → durum koruması → kayıt → denetim. */
+// Kayıt (store.save) başarısız: işlem bellekte bırakılmaz, denetime ve işlem kimliğine yazılmaz; istemci aynı opId ile yeniden dener
+class SaveError extends Error { constructor(cause) { super('Kayıt yapılamadı; işlem uygulanmadı. Lütfen tekrar deneyin.'); this.saveFail = true; this.cause = cause; } }
 async function runAction(s, action, b, ctx) {
   const a = ACTIONS[action], u = ctx.u, before = snap(s);
+  // işlemin sevkiyat dışında dokunabileceği kayıtlar (onay talepleri, alımlar): kayıt hatasında birlikte geri alınır
+  const side = { approvals: db.approvals.slice(), pickups: JSON.stringify(db.pickups) };
   let flash;
   const gate = approvalGate(s, action);
   if (gate) flash = err(gate);
   else { try { flash = await a.fn(s, u, b, ctx); } catch (e) { restore(s, before); flash = err(e.message); } }
   const bad = statusGuard(before, s); if (bad) { restore(s, before); flash = err(bad); }
-  await changed();
+  try { await changed(); }
+  catch (e) {
+    // senkron geri alma: kuyruktaki bir sonraki kayıt bu işlemin değişikliğini yazmadan önce çalışır
+    restore(s, before); db.approvals = side.approvals; db.pickups = JSON.parse(side.pickups);
+    throw new SaveError(e);
+  }
   await auditDiff(ctx, 'shipment', s.id, action, before, s, [b.reason || b.note, ctx.conflict && `çevrimdışı kuyruk: beklenen durum ${ctx.conflict.expected}, gerçek ${ctx.conflict.actual}`, ctx.order && 'sıra dışı gönderim'].filter(Boolean).join(' · ') || null);
   return flash;
 }
@@ -490,10 +499,12 @@ function sodErr(a, u) {
 }
 const pendingOf = (s, kind, pred) => db.approvals.filter(a => a.shipId === s.id && a.status === 'BEKLIYOR' && (!kind || a.kind === kind) && (!pred || pred(a)));
 const GATED = ['start', 'close', 'weigh', 'seal', 'depart'];
+// Depodan çıkışı (SEVK → YOLDA) dolaylı yapan işlemler: ilk durak işlemi de "yola çıkış" sayılır, aynı onay kapısına tabidir
+const LEAVE = ['deliver', 'sealVerify', 'pickup', 'empty'];
 // Silinebilir durumlar: yükleme başlamadan önce ya da iptal edilmiş; sonrası iptal / iade / teslim akışıyla kapanır
 const DELETABLE = ['PLANLANDI', 'ATANDI', 'HAZIR', 'IPTAL'];
 function approvalGate(s, action) {
-  if (!GATED.includes(action)) return null;
+  if (!GATED.includes(action) && !(s.status === 'SEVK' && LEAVE.includes(action))) return null;
   const p = pendingOf(s);
   return p.length ? `Ofis onayı bekleyen talep var: ${p.map(a => `${a.no} (${E.APPROVAL[a.kind]})`).join(', ')}. Onaylanmadan devam edilemez.` : null;
 }
@@ -548,7 +559,8 @@ async function applyApproval(a, s, ctx, approve, note) {
       if (usedSeals(s).has(ns)) return stale('Yeni mühür numarası başka bir araçta kullanılmış.');
       const prev = s.seal; s.seal = ns; if (P0.sealType) s.sealType = P0.sealType;
       // depoda henüz takılmamış mühür değiştiyse yeni mühür takılacak; yoldaysa şoför yenisini takmıştır
-      s.sealState = ['TARTILDI'].includes(s.status) || P0.state === 'ATANDI' ? 'ATANDI' : 'TAKILI';
+      // teslimde mühür zaten kontrol edilip açıldıysa (ACIK) geç gelen onay aracı yeniden mühürlü yapmaz
+      s.sealState = E.onRoad(s) && s.sealState === 'ACIK' ? 'ACIK' : ['TARTILDI'].includes(s.status) || P0.state === 'ATANDI' ? 'ATANDI' : 'TAKILI';
       await sealEvent(s, ctx, 'DEGISTI', { no: ns, prev, type: s.sealType, reason: a.reason, approvedBy: who, approvalId: a.id, photo: P0.photo, at: P0.at });
       log(s, who, `ONAY ${a.no}: mühür ${prev} → ${ns} değişimi onaylandı.`, 'ok');
     } else log(s, who, `ONAY ${a.no}: alım sonrası yeniden mühürleme (${P0.oldSeal} → ${ns}) onaylandı.`, 'ok');
@@ -2208,8 +2220,12 @@ async function handler(req, res) {
     if (!file.startsWith(PUB + path.sep)) { res.writeHead(403); return res.end(); }
     return serveFile(res, file, { 'Cache-Control': 'no-cache' });
   } catch (e) {
-    console.error(e);
-    if (!res.headersSent) send(res, 400, { error: e.message });
+    console.error(e.saveFail ? 'Kayıt hatası: ' + (e.cause && e.cause.message) : e);
+    // sistem hataları (kayıt, dosya, veritabanı) istemciye iç ayrıntı vermeden 503 olarak döner; istemci işlemi yeniden dener
+    if (!res.headersSent) {
+      if (e.saveFail || typeof e.code === 'string') send(res, 503, { error: e.saveFail ? e.message : 'Sunucu geçici olarak işlem yapamıyor. Lütfen tekrar deneyin.', retry: true });
+      else send(res, 400, { error: e.message });
+    }
   }
 }
 
