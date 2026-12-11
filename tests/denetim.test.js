@@ -4,6 +4,9 @@
 // 3) müşteri / tesis kısıtlı API anahtarı ürün ana verisi yazamaz (bkz. faz3.test.js)
 // 4) alımda ADR birlikte yükleme ve sürücü belgesi denetlenir
 // 5) teslim sırası yalnızca bazı siparişlere girildiğinde sırasızlar en son durak sayılır (motor)
+// Y-1) mühür numarası gizliyken (şoför, yüklemeci) takılan mühür kaydında, günlükte ve onay talebinde de görünmez
+// Y-2) içe aktarmada "1.250" binlik ayırıcıdır (motor trNum; import.js aynı ayrıştırıcıyı kullanır)
+// Y-3) raporlardaki kantar sapması net yük ve kayıttaki toleransla hesaplanır (motor weighDev)
 // Geçici sunucu (dosya deposu) kullanır; dış servislere çıkmaz.
 'use strict';
 const fs = require('fs'), path = require('path');
@@ -28,8 +31,27 @@ function planTests(R) {
   R('Tüm siparişler aynı durakta ise tek durak sayılır', same.validation.access.notes.some(n => /Tek durak/.test(n)));
 }
 
+// Y-2 / Y-3: motor
+function numTests(R) {
+  const cases = [['1.250', 1250], ['12.500', 12500], ['1.250.000', 1250000], ['1,5', 1.5], ['1.5', 1.5], ['0.125', 0.125], ['1.250,75', 1250.75], ['1,250.75', 1250.75], ['-1.250', -1250], [' 2 500 ', 2500], [42, 42]];
+  const bad = cases.filter(([v, n]) => E.trNum(v) !== n);
+  R('Sayı okuma: binlik ayırıcı ve ondalık (Türkçe / İngilizce)', !bad.length, JSON.stringify(bad.map(([v]) => [v, E.trNum(v)])));
+  R('Sayı okuma: boş ve metin hücre sayı değildir', Number.isNaN(E.trNum('')) && Number.isNaN(E.trNum('abc')));
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'import.js'), 'utf8');
+  R('İçe aktarma motorun ayrıştırıcısını kullanır', /YE\.trNum\(/.test(src) && !/s\.replace\(',', '\.'\)/.test(src));
+  const s = { vtype: 'tir', tare: 14500, units: Array.from({ length: 10 }, (_, i) => ({ code: 'U' + i, pid: 'P' })) };
+  const c = E.weighCalc(s, [{ id: 'P', kg: 1000, l: 120, w: 80, h: 100 }], { gross: 25100 }, 3);
+  const rec = Object.assign({}, c, { diff: (c.gross - c.expectedGross) / c.expectedGross });
+  const d = E.weighDev(rec, 10);
+  R('Kantar raporu: sapma net yük üzerinden (%6), brüt (%2,45) değil', Math.abs(d.pct - 0.06) < 1e-9 && d.net && Math.abs(rec.diff - 0.0245) < 0.001, JSON.stringify(d));
+  R('Kantar raporu: kayıttaki tolerans (±%3) kullanılır, tolerans dışı görünür', d.tolPct === 3 && d.over === true);
+  const old = E.weighDev({ diff: 0.02 }, 3), old2 = E.weighDev({ diff: 0.05 }, 3);
+  R('Kantar raporu: eski kayıtta brüt sapmaya geri dönülür', !old.net && !old.over && old2.over && E.weighDev(null) === null);
+}
+
 module.exports = async function denetim({ B, apin, data }, R) {
   planTests(R);
+  numTests(R);
   const { login, call } = client(B);
   const F = r => (r.j && r.j.flash) || { type: r.j && r.j.errors ? 'err' : '?', msg: JSON.stringify(r.j).slice(0, 160) };
   const act = (c, s, a, b) => call(c, 'POST', `/api/shipments/${s}/${a}`, b || {});
@@ -75,6 +97,17 @@ module.exports = async function denetim({ B, apin, data }, R) {
   R('Hazırlık: Sevke Hazır', s.status === 'SEVK', s.status);
   let r = await act(y2, a1, 'reqSeal', { newSeal: 'DN-M1B', reason: 'Mühür kırıldı', photo: PNG, event: 'KIRIK' });
   R('Mühür değişimi talebi ofise gider', F(r).type === 'warn' && (await pending(a1, 'MUHUR_DEGISIM')).length === 1, F(r).msg);
+  { // şoför mührü teslimde fiziksel olarak okur: numara hiçbir alanda görünmez
+    const v = await state(d5), vs = v.shipments.find(x => x.id === a1), va = v.approvals.filter(a => a.shipId === a1);
+    const leak = JSON.stringify([vs, va]).match(/DN-M1B?/g);
+    R('Şoför görünümünde mühür numarası hiçbir alanda yok (kayıt, günlük, onay talebi)', vs && vs.seal === null && vs.sealCheck && vs.sealCheck.no === '••••' && !leak && va.length && va[0].payload.newSeal === '••••', JSON.stringify(leak));
+  }
+  { // yüklemeci mührü kendisi takar: iş bitince (Sevke Hazır) numarayı görür, onay talebinde de maskelenmez
+    const v = await state(y2), vs = v.shipments.find(x => x.id === a1), va = v.approvals.filter(a => a.shipId === a1);
+    R('Yüklemeci işi bitince mühür numarasını görür; onay talebi tutarlı', vs.seal === 'DN-M1' && va[0].payload.newSeal === 'DN-M1B', vs.seal + ' ' + va[0].payload.newSeal);
+  }
+  { const vs = await ship(oc, a1), va = (await pending(a1, 'MUHUR_DEGISIM'))[0];
+    R('Ofis mühür numaralarını görür', vs.seal === 'DN-M1' && vs.sealCheck.no === 'DN-M1' && va.payload.newSeal === 'DN-M1B' && vs.log.some(l => /DN-M1/.test(l.msg))); }
   r = await act(d5, a1, 'depart', {}); R('Bekleyen onayda yola çıkış engellenir', F(r).type === 'err' && /onay/i.test(F(r).msg), F(r).msg);
   for (const [a, b] of [['deliver', deliverBody('DN-1')], ['sealVerify', { no: 'DN-M1', intact: true, photo: PNG }], ['empty', { note: 'deneme' }]]) {
     r = await act(d5, a1, a, b);
