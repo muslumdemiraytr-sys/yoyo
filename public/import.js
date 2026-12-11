@@ -144,13 +144,10 @@ YE.PRODUCT_FIELDS.forEach(f => { const a = PRODUCT_COLS[f.k] = PRODUCT_COLS[f.k]
   const base = { sku: ['sku', 'itemcode', 'productcode', 'articleno'], name: ['productname', 'description', 'itemname', 'product'], l: ['length', 'lengthcm'], w: ['width', 'widthcm'], h: ['height', 'heightcm'], kg: ['weight', 'weightkg', 'grossweight', 'grossweightkg'], qty: ['quantity', 'qty', 'units'], no: ['orderno', 'ordernumber', 'order'], customer: ['customer', 'customername'] };
   for (const cols of [PRODUCT_COLS, ORDER_COLS]) for (const [k, al] of Object.entries(base)) if (cols[k]) al.forEach(a => { if (!cols[k].includes(a)) cols[k].push(a); });
 })();
+// Sayı okuma motorla aynı kuralı kullanır (Türkçe "1.250" binlik ayırıcıdır → 1250; "1,5" → 1,5)
 function num(v) {
   if (typeof v === 'number') return v;
-  let s = String(v ?? '').trim().replace(/\s/g, '');
-  if (!s) return NaN;
-  if (s.includes(',') && s.includes('.')) s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
-  else if (s.includes(',')) s = s.replace(',', '.');
-  return +s;
+  return String(v ?? '').trim() ? YE.trNum(v) : NaN;
 }
 const bool = (v, def) => { const k = hkey(v); if (!k) return def; return ['evet', 'e', 'var', 'x', '1', 'true', 'yes', 'y'].includes(k); };
 const cellStr = v => String(v ?? '').trim();
@@ -375,7 +372,7 @@ async function exportExcel() {
   } catch (e) { toast(e.message.replace('okuyucu', 'yazıcısı')); return; }
   const O = location.origin, all = st.shipments, P = id => st.products.find(p => p.id === id) || {};
   const issueRows = [], photoRows = [], logRows = [], unitRows = [];
-  const ship = [['Rapor no', 'Plaka', 'Araç tipi', 'Yüklemeci', 'Siparişler', 'Müşteriler', 'Durum', 'Birim', 'Çıkarılan birim', 'Yük (kg)', 'Dara (kg)', 'Beklenen brüt (kg)', 'Kantar (kg)', 'Sapma (%)', 'Kantar notu', 'Planlanan mühür', 'Takılan mühür', 'Mühür uyumu', 'Taban doluluğu (%)', 'Hacim doluluğu (%)', 'Atama', 'Doğrulama tamam', 'Yükleme başladı', 'Yükleme bitti', 'Tartım', 'Sevk', 'Yükleme süresi (dk)', 'Toplam süre (dk)', 'Engellenen hata', 'Açık sorun', 'Fotoğraf', ...YE.INFO_FIELDS.map(f => f.l)]];
+  const ship = [['Rapor no', 'Plaka', 'Araç tipi', 'Yüklemeci', 'Siparişler', 'Müşteriler', 'Durum', 'Birim', 'Çıkarılan birim', 'Yük (kg)', 'Dara (kg)', 'Beklenen brüt (kg)', 'Kantar (kg)', 'Net sapma (%)', 'Kantar notu', 'Planlanan mühür', 'Takılan mühür', 'Mühür uyumu', 'Taban doluluğu (%)', 'Hacim doluluğu (%)', 'Atama', 'Doğrulama tamam', 'Yükleme başladı', 'Yükleme bitti', 'Tartım', 'Sevk', 'Yükleme süresi (dk)', 'Toplam süre (dk)', 'Engellenen hata', 'Açık sorun', 'Fotoğraf', ...YE.INFO_FIELDS.map(f => f.l)]];
   const orderRows = [], lineRows = [];
   for (const s of all) {
     const L = live(s), T = s.times || {}, cust = o => (s.orders.find(x => x.no === o) || {}).customer || '';
@@ -394,8 +391,8 @@ async function exportExcel() {
     const kg = L.reduce((a, u) => a + (P(u.pid).kg || 0), 0);
     ship.push([s.id, s.plate, VT[s.vtype] ? XT(VT[s.vtype].name) : s.vtype, s.loader, s.orders.map(o => o.no).join(', '), [...new Set(s.orders.map(o => o.customer))].join(', '),
       XT(STATUS[s.status]) || s.status, L.length, s.units.length - L.length, kg, s.tare, s.tare + kg,
-      s.weigh ? s.weigh.kg : '', s.weigh ? Math.round(s.weigh.diff * 1000) / 10 : '', s.weigh ? s.weigh.note || '' : '',
-      s.seal || '', s.sealCheck ? s.sealCheck.no : '', s.sealCheck ? (s.sealCheck.no === s.seal ? XT('Uygun') : XT('FARKLI')) : '',
+      s.weigh ? s.weigh.kg : '', s.weigh && YE.weighDev(s.weigh) ? Math.round(YE.weighDev(s.weigh, st.settings && st.settings.weighTolPct).pct * 1000) / 10 : '', s.weigh ? s.weigh.note || '' : '',
+      s.seal || '', s.sealCheck ? s.sealCheck.no : '', s.sealCheck && s.seal ? (s.sealCheck.no === s.seal ? XT('Uygun') : XT('FARKLI')) : '',
       s.plan ? xPct(s.plan.stats.floor) : '', s.plan ? xPct(s.plan.stats.volume) : '',
       XD(T.created), XD(T.prepDone), XD(T.loadStart), XD(T.loadDone), XD(T.weighed), XD(T.sealed),
       mins(T.loadStart, T.loadDone) ?? '', mins(T.created, T.sealed) ?? '', s.errors || 0, openIssues(s).length, photos.length,
