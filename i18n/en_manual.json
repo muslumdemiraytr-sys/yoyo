@@ -1842,5 +1842,11 @@
  "Yeni PIN mevcut PIN ile aynı olamaz.": "The new PIN cannot be the same as the current PIN.",
  "Yeni PIN yalnızca sizin bildiğiniz 4–8 haneli bir sayı olmalı. Diğer cihazlardaki oturumlarınız kapanır.": "The new PIN must be a 4–8 digit number that only you know. Your sessions on other devices will be signed out.",
  "Çok fazla hatalı deneme. Daha sonra tekrar deneyin.": "Too many failed attempts. Try again later.",
- "✓ PIN güncellendi.": "✓ PIN updated."
+ "✓ PIN güncellendi.": "✓ PIN updated.",
+ "Kayıt yapılamadı; işlem uygulanmadı. Lütfen tekrar deneyin.": "Could not save; the action was not applied. Please try again.",
+ "Sunucu geçici olarak işlem yapamıyor. Lütfen tekrar deneyin.": "The server is temporarily unable to process requests. Please try again.",
+ "Tehlikeli madde alımı: araç bilgilerinde sürücünün ADR eğitim belgesi işaretli değil.": "Dangerous goods pickup: the driver's ADR training certificate is not marked in the vehicle details.",
+ "Tehlikeli madde alımı: sürücünün ADR belgesinin geçerlilik tarihi girilmemiş ya da süresi dolmuş.": "Dangerous goods pickup: the driver's ADR certificate expiry date is missing or the certificate has expired.",
+ "Ürün ana verisini yalnızca müşteri ve tesis kısıtı olmayan bir API anahtarı yazabilir.": "Only an API key without customer or facility restrictions can write product master data.",
+ "Ürün ekle / güncelle (sku ya da product_id ile eşleşir; yetki: write, yalnızca müşteri ve tesis kısıtı olmayan anahtar)": "Create / update products (matched by sku or product_id; scope: write, only keys without customer or facility restrictions)"
 }
