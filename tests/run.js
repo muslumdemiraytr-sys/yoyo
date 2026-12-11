@@ -13,6 +13,7 @@ const faz2 = require('./faz2.test');
 const faz3Engine = require('./faz3.engine.test');
 const faz3 = require('./faz3.test');
 const security = require('./security.test');
+const denetim = require('./denetim.test');
 // webhook yeniden denemeleri testte kısa beklesin
 process.env.YOYO_WEBHOOK_RETRY_MS = process.env.YOYO_WEBHOOK_RETRY_MS || '100';
 // testteki webhook alıcısı 127.0.0.1'de çalışır: iç ağ engeli yalnızca güvenlik testinde (ayrı sunucu) açık
@@ -63,6 +64,16 @@ process.env.YOYO_WEBHOOK_ALLOW_PRIVATE = '1';
   finally { await srvS.stop(); }
   scfail = sc.print(); failed += scfail;
   if (!scfail) fs.rmSync(srvS.dir, { recursive: true, force: true }); else console.log('Sunucu günlüğü: ' + srvS.logFile);
+
+  // Denetim bulguları: onay kapısı / mühür, kayıt hatasında geri alma, alım ADR, kısmi teslim sırası
+  const dn = reporter('Denetim · onay kapısı, mühür, kayıt hatası, alım ADR, teslim sırası (uçtan uca)');
+  const srvD = await startServer();
+  let dnfail = 0;
+  try { await denetim(srvD, dn.R); }
+  catch (e) { dn.R('Test akışı çöktü', false, e.stack); }
+  finally { await srvD.stop(); }
+  dnfail = dn.print(); failed += dnfail;
+  if (!dnfail) fs.rmSync(srvD.dir, { recursive: true, force: true }); else console.log('Sunucu günlüğü: ' + srvD.logFile);
 
   if (process.env.TEST_DATABASE_URL) {
     const b = reporter('Faz 1 · PostgreSQL'), c = reporter('PostgreSQL bütünlük');
