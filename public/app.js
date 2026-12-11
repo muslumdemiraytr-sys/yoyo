@@ -1460,6 +1460,16 @@ function weighSummary(c, has, why) {
     <div class="muted" style="margin-top:6px;font-size:13px">Akslar${c.axlesMeasured ? ' (ölçülen)' : ' (plandan tahmin)'}: ${ax}</div>
     ${why.length ? `<div class="flash warn" style="margin-top:8px">${ic('uyari')} Sınır dışı: ${esc(why.join(', '))}. Açıklama yazın; sonuç ofis onayına gidecek.</div>` : ''}`;
 }
+// Kantar sapması (raporlar): net yük üzerinden ve kaydedildiği andaki toleransla; tolerans dışı sonuç onay numarasıyla gösterilir
+const weighTolNow = () => st.settings && st.settings.weighTolPct != null ? st.settings.weighTolPct : TOL * 100;
+const weighDevLabel = w => { const d = YE.weighDev(w, weighTolNow()); return d && !d.net ? 'Sapma (brüt, eski kayıt)' : 'Net sapma'; };
+function weighDevHtml(w, short) {
+  const d = YE.weighDev(w, weighTolNow()); if (!d) return '—';
+  const v = `<span class="${d.over ? 'bad' : 'ok'}">${d.pct >= 0 ? '+' : ''}${fmt(d.pct * 100)}%</span>`;
+  if (short) return v;
+  const ap = d.over && w.approvalNo ? ` · tolerans dışı, ofis onayıyla kabul edildi (${esc(w.approvalNo)})` : d.over ? ' · tolerans dışı' : '';
+  return `${v} (tolerans ±${fmt(d.tolPct)}%)${ap}`;
+}
 function wcalc() { const s = byId(ui.shipSel), el = document.getElementById('wcalc'); if (!s || !el) return; const t = ui.tmp, tol = st.settings && st.settings.weighTolPct != null ? st.settings.weighTolPct : TOL * 100;
   const c = YE.weighCalc(s, st.products, { gross: t.wkg, tare: t.wtare, axles: t.wax }, tol), has = +t.wkg > 0;
   const why = has ? [c.overTol && `net sapma %${fmt(c.diffPct * 100)} (tolerans ±%${fmt(tol)})`, c.overGross && `brüt ${fmt(c.gross)} kg > azami ${fmt(c.maxGross)} kg`, c.overPayload && `net ${fmt(c.net)} kg > azami yük ${fmt(c.maxPayload)} kg`, c.axleOver.length && 'aks sınırı aşılıyor'].filter(Boolean) : [];
@@ -1545,8 +1555,9 @@ ${s.orders.map(o => { const us = s.units.filter(u => u.order === o.no), r = us.f
 <h2>Kantar ve mühür kontrolü</h2><table><tbody>
 ${row('Ölçülen ağırlık', s.weigh ? `<b>${fmt(s.weigh.kg)} kg</b> · ${fdt(s.weigh.t)} · ${esc(s.weigh.who)}` : '—')}
 ${row('Beklenen ağırlık', s.weigh ? fmt(s.weigh.expected) + ' kg' : '—')}
-${row('Sapma', s.weigh ? `<span class="${Math.abs(s.weigh.diff) <= TOL ? 'ok' : 'bad'}">${s.weigh.diff >= 0 ? '+' : ''}${fmt(s.weigh.diff * 100)}%</span> (tolerans ±${fmt(TOL * 100)}%)${s.weigh.note ? '<br>Açıklama: ' + esc(s.weigh.note) : ''}` : '—')}
-${row('Takılan mühür', s.sealCheck ? `<b>${esc(s.sealCheck.no)}</b> · ${fdt(s.sealCheck.t)} · ${esc(s.sealCheck.who)} · ${s.sealCheck.no === s.seal ? '<span class="ok">planlananla aynı</span>' : '<span class="bad">planlanandan farklı</span>'}` : '—')}</tbody></table>
+${row('Net yük (ölçülen / beklenen)', s.weigh && Number.isFinite(s.weigh.net) ? fmt(s.weigh.net) + ' / ' + fmt(s.weigh.expectedNet) + ' kg' : '—')}
+${row(weighDevLabel(s.weigh), s.weigh ? weighDevHtml(s.weigh) + (s.weigh.note ? '<br>Açıklama: ' + esc(s.weigh.note) : '') : '—')}
+${row('Takılan mühür', s.sealCheck ? `<b>${esc(s.sealCheck.no)}</b> · ${fdt(s.sealCheck.t)} · ${esc(s.sealCheck.who)} · ${!s.seal ? '' : s.sealCheck.no === s.seal ? '<span class="ok">planlananla aynı</span>' : '<span class="bad">planlanandan farklı</span>'}` : '—')}</tbody></table>
 
 <h2>Yükleme planı</h2>
 <div class="kpis"><div><small>Taban doluluğu</small><b>${pct(p.stats.floor)}</b></div><div><small>Hacim doluluğu</small><b>${pct(p.stats.volume)}</b></div><div><small>Toplam ağırlık</small><b>${fmt(p.stats.totalKg)} kg</b></div><div><small>Kullanılan boy</small><b>${fmt(p.stats.loadLen / 100)} m</b></div></div>
@@ -1678,9 +1689,9 @@ function vReport() {
   ${loaders.map(l => { const m = all.filter(s => s.loaderId === l.id), t = m.map(s => mins(s.times.loadStart, s.times.loadDone)).filter(x => x != null);
     return `<tr><td>${esc(l.name)}</td><td>${m.length}</td><td>${m.filter(isDone).length}</td><td>${m.reduce((a, s) => a + s.errors, 0)}</td><td>${t.length ? fmt(avg(t)) : '—'}</td></tr>`; }).join('')}
   </tbody></table></div></div>
-  <div class="card"><div class="card-h"><h2>${ic('kamyon')}Araç Bazlı Kayıtlar</h2></div><div class="tbl"><table><thead><tr><th>Plaka</th><th>Durum</th><th>Birim</th><th>Taban / Hacim</th><th>Kantar sapma</th><th>Mühür</th><th>Fotoğraf</th><th>Hata</th><th></th></tr></thead><tbody>
+  <div class="card"><div class="card-h"><h2>${ic('kamyon')}Araç Bazlı Kayıtlar</h2></div><div class="tbl"><table><thead><tr><th>Plaka</th><th>Durum</th><th>Birim</th><th>Taban / Hacim</th><th>Kantar net sapma</th><th>Mühür</th><th>Fotoğraf</th><th>Hata</th><th></th></tr></thead><tbody>
   ${[...all].reverse().map(s => `<tr><td><b>${esc(s.plate)}</b></td><td>${badge(s.status)}</td><td>${s.units.length}</td><td>${s.plan ? pct(s.plan.stats.floor) + ' / ' + pct(s.plan.stats.volume) : '—'}</td>
-  <td>${s.weigh ? (s.weigh.diff >= 0 ? '+' : '') + fmt(s.weigh.diff * 100) + '%' : '—'}</td><td>${s.sealCheck ? esc(s.sealCheck.no) : '—'}</td><td>${allPhotos(s).length}</td><td>${s.errors}</td><td><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button></td></tr>`).join('')}
+  <td>${s.weigh ? weighDevHtml(s.weigh, true) : '—'}</td><td>${s.sealCheck ? esc(s.sealCheck.no) : '—'}</td><td>${allPhotos(s).length}</td><td>${s.errors}</td><td><button class="btn sm" onclick="detail(${J(s.id)})">Detay</button></td></tr>`).join('')}
   </tbody></table></div></div>
   <div class="card"><div class="card-h"><h2>${ic('kayit')}Son Olaylar</h2></div><div class="log">${all.flatMap(s => s.log.map(l => Object.assign({ plate: s.plate }, l))).sort((a, b) => b.t - a.t).slice(0, 80).map(l => `<div><time>${fdt(l.t)}</time><span class="${l.type}"><b>${esc(l.plate)} · ${esc(l.who)}:</b> ${esc(l.msg)}</span></div>`).join('')}</div></div>`;
 }

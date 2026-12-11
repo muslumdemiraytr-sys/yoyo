@@ -700,7 +700,7 @@
     let t = String(v).replace(/\s/g, '');
     if (t.includes(',') && t.includes('.')) t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
     else if (t.includes(',')) t = t.replace(',', '.');
-    else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+    else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, ''); // "0.125" ondalıktır, binlik değil
     return t === '' ? NaN : Number(t);
   };
 
@@ -947,6 +947,15 @@
   /* ---- Kantar ----
      Beklenen net = araçtaki birimlerin brüt ağırlıkları toplamı. Gerçekleşen net = kantar brüt − dara
      (dara: kantarda tartıldıysa o, yoksa araç kartındaki). Sapma, net yük üzerinden yüzde olarak hesaplanır. */
+  // Kayıtlı kantar sonucunun sapması: karar net yük üzerinden verilir (diffPct, kayıttaki tolerans, overTol).
+  // Eski kayıtlarda yalnızca brüt sapma (diff) vardır: o zaman brüt değer ve verilen / varsayılan tolerans kullanılır.
+  function weighDev(w, tolPct) {
+    if (!w) return null;
+    const net = Number.isFinite(w.diffPct), p = net ? w.diffPct : Number.isFinite(w.diff) ? w.diff : null;
+    if (p == null) return null;
+    const tol = net && Number.isFinite(+w.tolPct) && w.tolPct != null ? +w.tolPct : tolPct != null ? +tolPct : TOL * 100;
+    return { pct: p, tolPct: tol, net, over: net && typeof w.overTol === 'boolean' ? w.overTol : Math.abs(p) > tol / 100 };
+  }
   function weighCalc(s, products, inp, tolPct) {
     const P = id => products.find(p => p.id === id) || { kg: 0 };
     const cargo = live(s).reduce((a, u) => a + (+P(u.pid).kg || 0), 0);
@@ -1401,7 +1410,7 @@
     return { total: kpiAgg(rows), groups, rows };
   }
 
-  const E = { AXLE, axleLoads, axleText, axleWarn, roadPut, roadMissing, roadKey: rk, roadGet: k => ROAD.get(k), roadSet: (k, km, min) => ROAD.set(k, { km, min }), VT, STATUS, DONE, isDone, ROUTE_DEF, PRIO_W, PICKUP_STATUS, DRIVER_REQ, hasLoc, hav, hm, hhmm, trNow, routeFor, pickupFit, suggestPickup, pickupLoad, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE,
+  const E = { trNum, weighDev, AXLE, axleLoads, axleText, axleWarn, roadPut, roadMissing, roadKey: rk, roadGet: k => ROAD.get(k), roadSet: (k, km, min) => ROAD.set(k, { km, min }), VT, STATUS, DONE, isDone, ROUTE_DEF, PRIO_W, PICKUP_STATUS, DRIVER_REQ, hasLoc, hav, hm, hhmm, trNow, routeFor, pickupFit, suggestPickup, pickupLoad, PHOTO_STAGES, TOL, norm, fmt, pct, pendingPhoto, makePlan, gs1Check, isSSCC, scanKey, ssccText, live, openIssues, ISSUE,
     INFO_GROUPS, INFO_FIELDS, ORDER_GROUPS, ORDER_FIELDS, LINE_FIELDS, SEL, cleanInfo, cleanOrderInfo, cleanLineInfo, validateInfo, validateOrders, PRODUCT_GROUPS, PRODUCT_FIELDS, cleanProduct, validateProduct, gtinOk, palletQty,
     parseGS1, volumeM3, unitConv, convertQty, unitContent, PRODUCT_API, productFromApi, productToApi, FRAGILE_LEVELS, weighCalc, SEAL_EVENT, sealNo, sealClosed, APPROVAL, APPROVAL_STATUS, pendingApprovals, isoContainer, isTCKN, isVKN, isTRPlate,
     planValidation, securing, adrLabels, adrCat, adrMixPair, adrAssess, adrChecklist, adrReady, ADR_MODE, ADR_GROUPS, needsFoodSep, STAGE, unitStage,

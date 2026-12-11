@@ -727,8 +727,18 @@ function mtPickup(p) {
   const s = p.shipId && db.shipments.find(x => x.id === p.shipId), d = s && s.driverUserId && db.users.find(x => x.id === s.driverUserId);
   return Object.assign({}, p, { plate: s ? s.plate : undefined, driver: d ? d.name : (s && s.info && s.info.driverName) || undefined });
 }
+// Mühür numarası gizlenen sevkiyat için bilinen tüm numaralar (planlanan, takılan, değişen, onay talepleri, olay geçmişi)
+const SEAL_MASK = '••••';
+function sealNumbers(s) {
+  const n = [s.seal, s.info && s.info.seal2, s.sealCheck && s.sealCheck.no, ...(s.reseals || []).flatMap(r => [r.old, r.no]),
+    ...(s.sealEvents || []).flatMap(e => [e.seal_number, e.prev_number]),
+    ...db.approvals.filter(a => a.shipId === s.id && a.payload).flatMap(a => [a.payload.oldSeal, a.payload.newSeal])];
+  return [...new Set(n.filter(x => typeof x === 'string' && x.length >= 2))].sort((a, b) => b.length - a.length);
+}
+const maskSeals = (txt, nums) => nums.reduce((t, n) => t.split(n).join(SEAL_MASK), String(txt == null ? '' : txt));
 function view(u) {
   let sh = db.shipments;
+  const sealShown = new Set(); // ofis dışı kullanıcının mühür numarasını görebildiği sevkiyatlar
   if (u.role === 'ofis') sh = sh.filter(s => officeFacOk(u, s.facilityId));
   else if (u.role === 'yuklemeci') sh = sh.filter(s => s.loaderId === u.id);
   else if (u.role === 'forklift') sh = sh.filter(s => s.status === 'YUKLENIYOR' && (s.forkliftIds || []).includes(u.id));
@@ -741,14 +751,23 @@ function view(u) {
     // şoför teslimde mührü fiziksel olarak okumalı: araç mühürlüyken numara gösterilmez; olay geçmişinde numaralar maskelenir
     const hideSeal = !isDone(s) || (u.role === 'sofor' && ['TAKILI', 'KIRIK'].includes(s.sealState));
     const sealEvents = (s.sealEvents || []).map(e => ({ event: e.event, t: e.t, actor_name: e.actor_name, reason: e.reason, location: e.location }));
-    return Object.assign({}, s, { seal: hideSeal ? null : s.seal, reseals: hideSeal ? undefined : s.reseals, sealEvents, sealIncident: undefined, info, orders: u.role === 'sofor' ? s.orders : s.orders.map(pubOrder) });
+    // numara gizliyken takılan mühür kaydı, günlük metinleri ve ikinci mühür de maskelenir
+    const nums = hideSeal ? sealNumbers(s) : [];
+    if (!hideSeal) sealShown.add(s.id);
+    if (hideSeal && info.seal2) info.seal2 = SEAL_MASK;
+    return Object.assign({}, s, { seal: hideSeal ? null : s.seal, reseals: hideSeal ? undefined : s.reseals, sealEvents, sealIncident: undefined, info, orders: u.role === 'sofor' ? s.orders : s.orders.map(pubOrder),
+      sealCheck: hideSeal && s.sealCheck ? Object.assign({}, s.sealCheck, { no: SEAL_MASK }) : s.sealCheck,
+      log: nums.length ? s.log.map(l => Object.assign({}, l, { msg: maskSeals(l.msg, nums) })) : s.log });
   });
   if (u.role === 'mt') sh = [];
   // ADR uygunluğu ve kontrol listesi durumu (sunucuda hesaplanır; kişisel veri içermez)
   sh = sh.map(s => { const A = adrOf(s); return A ? Object.assign({}, s, { adrState: A }) : s; });
   const ids = new Set(sh.map(s => s.id));
   const pickups = u.role === 'ofis' ? db.pickups : u.role === 'mt' ? db.pickups.filter(p => mtCan(u, p)).map(mtPickup) : db.pickups.filter(p => ids.has(p.shipId));
-  const approvals = u.role === 'ofis' ? db.approvals.filter(a => facScopeOk(u, a.shipId)).slice(-400) : db.approvals.filter(a => a.requestedBy.id === u.id || ids.has(a.shipId)).slice(-100);
+  // ofis dışı rollerde, numarası gösterilmeyen sevkiyatın onay taleplerindeki mühür numaraları (eski / yeni) ve açıklamadaki numaralar maskelenir
+  const apMask = a => { if (sealShown.has(a.shipId) || !a.payload || !(a.payload.oldSeal || a.payload.newSeal)) return a; const s = db.shipments.find(x => x.id === a.shipId), nums = s ? sealNumbers(s) : [a.payload.oldSeal, a.payload.newSeal].filter(Boolean);
+    return Object.assign({}, a, { payload: Object.assign({}, a.payload, { oldSeal: a.payload.oldSeal && SEAL_MASK, newSeal: a.payload.newSeal && SEAL_MASK }), summary: a.summary && maskSeals(a.summary, nums), reason: a.reason && maskSeals(a.reason, nums) }); };
+  const approvals = u.role === 'ofis' ? db.approvals.filter(a => facScopeOk(u, a.shipId)).slice(-400) : db.approvals.filter(a => a.requestedBy.id === u.id || ids.has(a.shipId)).slice(-100).map(apMask);
   const users = u.role === 'ofis' ? db.users.map(x => Object.assign(pubUser(x), { customers: x.customers, facilities: x.facilities, sessions: sessionCount(x.id) })) : db.users.map(pubUser);
   return { me: Object.assign(pubUser(u), mustChangePin(u) ? { mustChangePin: true } : {}, u.role === 'mt' ? { customers: u.customers || [] } : {}, u.role === 'ofis' ? { facilities: u.facilities || [] } : {}), products: db.products, users, shipments: sh, pickups, approvals, version, demo: DEMO,
     settings: { depot: db.settings.depot, route: db.settings.route, zones: ['ofis', 'yuklemeci', 'forklift'].includes(u.role) ? db.settings.zones : undefined, autoAssign: db.settings.autoAssign, label: db.settings.label, weighTolPct: db.settings.weighTolPct,
